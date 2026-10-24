@@ -84,6 +84,8 @@ GET    /api/v1/analytics/courses/:id
 GET    /api/v1/analytics/courses/:id/scores   Score histogram + mean/median (?bins=10)
 GET    /api/v1/analytics/learners/:id
 
+GET    /api/v1/usage                          Usage against each quota (courses, learners, attempts/month, storage)
+
 GET    /api/v1/xapi/about                     LRS version discovery (unauthenticated)
 POST   /api/v1/xapi/statements                Store one statement or a batch
 PUT    /api/v1/xapi/statements?statementId=   Store a statement under a known id
@@ -284,7 +286,8 @@ success status first becomes `passed`, matched by objective id);
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
-duplicate resend; `data.statement` is the stored statement); and `webhook.test`.
+duplicate resend; `data.statement` is the stored statement); `ai.budget.alert`,
+`tenant.quota.alert` (see [Quotas](#quotas-and-billing-hooks)); and `webhook.test`.
 
 Each delivery is a JSON `POST` of `{ id, type, createdAt, data }` with
 `ScormFlow-Signature: t=<unix>,v1=<hex>` — HMAC-SHA256 over `"<t>.<raw body>"`
@@ -478,6 +481,34 @@ the moment the location changes, and media playback inside engine-hosted
 Timelines are rebuilt on read; nothing is precomputed. Turn capture off with
 `REPLAY_CAPTURE_ENABLED=false`.
 
+### Quotas and billing hooks
+
+Each tenant can be capped on courses, learners, attempts per calendar month
+(UTC) and package storage. Set defaults for every tenant with `QUOTA_*`, and
+per-tenant limits — from your billing plan, say — when embedding:
+
+```ts
+const app = await buildApp({
+  env,
+  quotaLimitsFor: async (tenantId) => planLimits(await billing.planOf(tenantId)),
+});
+```
+
+Returned limits replace the defaults resource by resource (`0` = unlimited;
+`undefined` keeps the default). A course upload, release publish or attempt
+start that would go over is refused with `403 quota_exceeded` before anything
+is written, with `details: { resource, limit, used, requested }`. Resuming an
+open attempt never counts, and deleting a course frees its slot and storage
+straight away — usage is counted from the database on each check. Storage is
+the uncompressed size of every stored release.
+
+`GET /usage` reports usage against each limit. `tenant.quota.alert` fires
+(level `threshold`) when a resource crosses `QUOTA_ALERT_THRESHOLD` of its
+limit and again (level `exhausted`) when it fills — subscribe a webhook to
+drive upgrade prompts or plan changes. Checks are not transactional:
+concurrent requests can both take the last free slot. cmi5 courses and
+registrations are not counted yet.
+
 ---
 
 ## Architecture
@@ -522,6 +553,10 @@ Database: PostgreSQL (production) or SQLite (dev). ORM: Prisma. Schema in [`pris
 | `STORAGE_PREFIX` | Optional namespace for every stored key (tenant files sit under `tenants/<id>/` beneath it) |
 | `RATE_LIMIT_MAX` | Authenticated requests each tenant may make per window; `0` disables (default 0) |
 | `RATE_LIMIT_WINDOW_SECONDS` | Rate-limit window length (default 60) |
+| `QUOTA_MAX_COURSES`, `QUOTA_MAX_LEARNERS` | Per-tenant course and learner caps; `0` = unlimited (default 0) |
+| `QUOTA_MAX_ATTEMPTS_PER_MONTH` | New attempts each tenant may start per calendar month (UTC); `0` = unlimited |
+| `QUOTA_MAX_STORAGE_MB` | Per-tenant package storage, summed over all releases; `0` = unlimited |
+| `QUOTA_ALERT_THRESHOLD` | Fraction of a quota at which `tenant.quota.alert` fires (default 0.8) |
 | `JWT_SECRET` | Signing secret for runtime tokens |
 | `JWT_ATTEMPT_TTL_SECONDS` | Lifetime of an attempt-scoped player token |
 | `SCORM_VALIDATION_MODE` | `lenient` (default) or `strict` CMI write validation |
@@ -603,6 +638,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Live event stream (`GET /events/stream`, Server-Sent Events)
 - [x] Plugin system (`plugins: [analyticsPlugin(), …]`, routes under `/plugins/:name`, `PLUGINS` env for built-ins)
 - [ ] `certificatePlugin()` — certificates are still built in, toggled by `CERTIFICATES_ENABLED`
+- [x] Per-tenant quotas (courses, learners, attempts/month, storage), `GET /usage`, `tenant.quota.alert` billing hook
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
