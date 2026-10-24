@@ -40,6 +40,15 @@ info:
     gets `429` with code `rate_limited` and a `Retry-After` header, and was not
     processed, so it is safe to retry after that delay. Limits are enforced per
     engine instance.
+
+    ## Quotas
+    The operator can cap each tenant's courses, learners, attempts per calendar
+    month (UTC) and package storage (`QUOTA_*`, or per tenant from a billing
+    plan). An upload, release or attempt start that would go over gets `403`
+    with code `quota_exceeded` and `details` naming the resource, its limit and
+    current usage; nothing is written. Resuming an open attempt never counts.
+    `GET /usage` reports usage against every limit, and `tenant.quota.alert`
+    fires as usage crosses the alert threshold and again when a quota fills.
   contact:
     name: SCORM Engine
     url: https://github.com/scorm-engine
@@ -62,6 +71,8 @@ tags:
     description: SCORM runtime API — called by the in-browser player bridge.
   - name: Analytics
     description: Aggregated progress and performance data.
+  - name: Usage
+    description: The tenant's usage against its quotas.
   - name: LRS
     description: |
       Built-in Learning Record Store implementing the xAPI 1.0.3 Statement,
@@ -445,6 +456,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Course'
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/QuotaExceeded' }
         '422':
           description: Invalid SCORM package (malformed ZIP or manifest)
           content:
@@ -700,6 +712,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CourseVersion' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/QuotaExceeded' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: The label is already used by another release of this course.
@@ -868,6 +881,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/StartAttemptResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/QuotaExceeded' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /attempts/{attemptId}:
@@ -1123,6 +1137,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LearnerAnalytics' }
+
+  /usage:
+    get:
+      tags: [Usage]
+      operationId: getTenantUsage
+      summary: The tenant's usage against each quota
+      description: |
+        Counted live from the database. `attemptsPerMonth` covers the calendar
+        month (UTC) in `period`; the other resources are totals. Storage is the
+        uncompressed size of every stored release. A null `limit` means the
+        resource is unlimited.
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantUsage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   # ─────────────────────────────────────────────────────────────────────────
   # LRS — xAPI 1.0.3
@@ -2692,6 +2724,14 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    QuotaExceeded:
+      description: |
+        The request would take the tenant over a quota; nothing was written.
+        Code `quota_exceeded`; `details` holds `resource`, `limit`, `used` and
+        `requested`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Resource not found.
       content:
@@ -3959,6 +3999,7 @@ components:
         - cmi5.course.satisfied
         - xapi.statement.stored
         - ai.budget.alert
+        - tenant.quota.alert
         - course.version.published
         - course.version.rolled_back
         - webhook.test
@@ -4533,6 +4574,33 @@ components:
         alertThreshold: { type: number }
         alerting: { type: boolean }
         exhausted: { type: boolean }
+
+    QuotaUsage:
+      type: object
+      required: [used, limit]
+      properties:
+        used: { type: integer }
+        limit: { type: [integer, 'null'], description: Null when unlimited. }
+
+    TenantUsage:
+      type: object
+      required: [period, quotas]
+      properties:
+        period:
+          type: object
+          required: [start, end]
+          description: The calendar month (UTC) `attemptsPerMonth` counts.
+          properties:
+            start: { type: string, format: date-time }
+            end: { type: string, format: date-time }
+        quotas:
+          type: object
+          required: [courses, learners, attemptsPerMonth, storageBytes]
+          properties:
+            courses: { $ref: '#/components/schemas/QuotaUsage' }
+            learners: { $ref: '#/components/schemas/QuotaUsage' }
+            attemptsPerMonth: { $ref: '#/components/schemas/QuotaUsage' }
+            storageBytes: { $ref: '#/components/schemas/QuotaUsage' }
 
     AiCall:
       type: object
