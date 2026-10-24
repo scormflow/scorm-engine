@@ -13,6 +13,7 @@ import {
 } from '../../tracking/index.js';
 import { serializeAttempt } from '../serialize-attempt.js';
 import type { EventSink } from '../../webhooks/index.js';
+import { QuotaExceededError, type TenantQuotas } from '../../quotas/index.js';
 
 export interface AttemptsRouteDeps {
   prisma: PrismaClient;
@@ -22,6 +23,8 @@ export interface AttemptsRouteDeps {
   validationMode?: ValidationMode;
   /** Issues completion certificates; certificates are off when omitted. */
   certificates?: CertificateHook | undefined;
+  /** Learner and monthly attempt quotas; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
 }
 
 interface StartBody {
@@ -82,6 +85,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               mode: body.mode,
               restart: body.restart,
               events: deps.events,
+              quotas: deps.quotas,
             },
             prisma,
           );
@@ -250,6 +254,9 @@ function normalizeValues(
 function handleServiceError(err: unknown, reply: import('fastify').FastifyReply) {
   if (err instanceof AttemptServiceError) {
     return reply.code(err.status).send({ code: err.code, message: err.message });
+  }
+  if (err instanceof QuotaExceededError) {
+    return reply.code(err.status).send({ code: err.code, message: err.message, details: err.details });
   }
   throw err;
 }

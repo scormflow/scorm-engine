@@ -30,6 +30,8 @@ import { createEventBus, type EventBus } from '../events/index.js';
 import { eventRoutes } from './routes/events.js';
 import { installPlugins, pluginsFromEnv, type ScormflowPlugin } from '../plugins/index.js';
 import { TenantRateLimiter, tenantRateLimit } from './rate-limit.js';
+import { TenantQuotas, type QuotaLimitsResolver } from '../quotas/index.js';
+import { usageRoutes } from './routes/usage.js';
 import { registerHealthRoutes } from './health.js';
 import { ENGINE_VERSION } from '../version.js';
 
@@ -61,6 +63,11 @@ export interface AppDeps {
   startWebhookWorker?: boolean;
   /** Supply a limiter (e.g. with per-tenant `limitFor` overrides); one is built from `RATE_LIMIT_*` otherwise. */
   rateLimiter?: TenantRateLimiter;
+  /**
+   * Per-tenant quota limits (e.g. looked up from the tenant's billing plan),
+   * merged over the `QUOTA_*` defaults. Return undefined to use the defaults.
+   */
+  quotaLimitsFor?: QuotaLimitsResolver | undefined;
   /**
    * Plugins to install, in order (`[analyticsPlugin(), myPlugin()]`). When
    * omitted, the built-ins named by `PLUGINS` are installed; pass `[]` for none.
@@ -120,6 +127,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       new TenantRateLimiter({ max: env.RATE_LIMIT_MAX, windowSeconds: env.RATE_LIMIT_WINDOW_SECONDS }),
   });
 
+  const quotas = new TenantQuotas({
+    prisma,
+    defaults: {
+      courses: env.QUOTA_MAX_COURSES,
+      learners: env.QUOTA_MAX_LEARNERS,
+      attemptsPerMonth: env.QUOTA_MAX_ATTEMPTS_PER_MONTH,
+      storageBytes: env.QUOTA_MAX_STORAGE_MB * 1024 * 1024,
+    },
+    limitsFor: deps.quotaLimitsFor,
+    alertThreshold: env.QUOTA_ALERT_THRESHOLD,
+    events,
+  });
+  // Skip the extra usage queries entirely when nothing is limited.
+  const enforcedQuotas = quotas.enabled ? quotas : undefined;
+
   const certificates = env.CERTIFICATES_ENABLED
     ? new CertificateIssuer(
         prisma,
@@ -166,11 +188,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     async (api) => {
       registerHealthRoutes(api, health, { health: '/health', ready: '/ready' });
       await api.register(registerRoutes);
-      await api.register(coursesRoutes({ prisma, storage, events }), { prefix: '/courses' });
+      await api.register(coursesRoutes({ prisma, storage, events, quotas: enforcedQuotas }), { prefix: '/courses' });
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
-        attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates }),
+        attemptsRoutes({
+          prisma,
+          validationMode: env.SCORM_VALIDATION_MODE,
+          events,
+          certificates,
+          quotas: enforcedQuotas,
+        }),
       );
+      await api.register(usageRoutes({ quotas }));
       if (certificates) await api.register(certificateRoutes({ certificates }));
       await api.register(replayRoutes({ replay }));
       await api.register(analyticsRoutes({ prisma }), { prefix: '/analytics' });

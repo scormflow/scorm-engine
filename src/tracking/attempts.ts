@@ -18,6 +18,7 @@ import type { CmiState, CmiSummary, RuntimeContext } from '../runtime/datamodel/
 import { secondsToIso8601 } from '../runtime/datamodel/validators.js';
 import type { EventSink } from '../webhooks/events.js';
 import { isCertificateEligible } from '../certificates/service.js';
+import type { TenantQuotas } from '../quotas/index.js';
 import { attemptTransitionEvents, masteredObjectives } from './events.js';
 import {
   extractInteractions,
@@ -53,6 +54,8 @@ export interface StartAttemptInput {
   restart?: boolean | undefined;
   /** Told about a newly created attempt (`attempt.started`). */
   events?: EventSink | undefined;
+  /** Enforces the tenant's learner and monthly attempt quotas; resuming never counts. */
+  quotas?: TenantQuotas | undefined;
 }
 
 export interface StartedAttempt {
@@ -112,6 +115,8 @@ export async function startOrResumeAttempt(
   if (input.scoId && !sco) {
     throw new AttemptServiceError(`SCO "${input.scoId}" not found in this course`, 'sco_not_found');
   }
+
+  if (input.quotas) await reserveStart(prisma, input.quotas, input, sco?.id ?? null);
 
   const learner = await upsertLearner(prisma, input.tenantId, input.learnerExternalId, input.learnerName);
 
@@ -770,6 +775,33 @@ async function upsertLearner(
     update: name ? { name } : {},
     select: { id: true },
   });
+}
+
+/**
+ * Check the quotas a start would use before anything is written: an attempt
+ * slot unless it resumes an open attempt, and a learner slot for a learner the
+ * tenant has never seen.
+ */
+async function reserveStart(
+  prisma: PrismaClient,
+  quotas: TenantQuotas,
+  input: StartAttemptInput,
+  scoId: string | null,
+): Promise<void> {
+  const { tenantId, courseId } = input;
+  const known = await prisma.learner.findUnique({
+    where: { tenantId_externalId: { tenantId, externalId: input.learnerExternalId } },
+    select: { id: true },
+  });
+  const resumable =
+    known && !input.restart
+      ? await prisma.attempt.findFirst({
+          where: { tenantId, courseId, learnerId: known.id, scoId, status: 'IN_PROGRESS' },
+          select: { id: true },
+        })
+      : null;
+  if (!resumable) await quotas.reserve(tenantId, 'attemptsPerMonth');
+  if (!known) await quotas.reserve(tenantId, 'learners');
 }
 
 /** Sum session time across the learner's *finished* attempts (excluding `exceptId`). */

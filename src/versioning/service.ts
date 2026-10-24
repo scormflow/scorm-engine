@@ -11,6 +11,7 @@ import {
 import { tenantKey } from '../storage/scoped.js';
 import type { StorageAdapter } from '../storage/types.js';
 import type { EventSink } from '../webhooks/events.js';
+import type { TenantQuotas } from '../quotas/index.js';
 import { diffVersions, type DiffableVersion, type VersionDiff, type VersionFile, type VersionSco } from './diff.js';
 
 export class CourseVersionError extends Error {
@@ -28,6 +29,8 @@ export interface CourseVersionDeps {
   prisma: PrismaClient;
   storage: StorageAdapter;
   events?: EventSink | undefined;
+  /** Enforces the tenant's storage quota on publish; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
 }
 
 /** What a newly ingested package contributes to its release row. */
@@ -144,7 +147,7 @@ export function nextLabel(previous: string | null, number: number, bump: 'major'
 }
 
 export function createCourseVersionService(deps: CourseVersionDeps) {
-  const { prisma, storage, events } = deps;
+  const { prisma, storage, events, quotas } = deps;
 
   async function loadCourse(tenantId: string, courseId: string) {
     const course = await prisma.course.findFirst({ where: { id: courseId, tenantId } });
@@ -262,6 +265,12 @@ export function createCourseVersionService(deps: CourseVersionDeps) {
         if (err instanceof PackageIngestError) {
           throw new CourseVersionError(err.code === 'too_large' ? 400 : 422, err.code, err.message);
         }
+        throw err;
+      }
+      try {
+        await quotas?.reserve(input.tenantId, 'storageBytes', ingest.sizeBytes);
+      } catch (err) {
+        await storage.delete(storageKey).catch(() => undefined);
         throw err;
       }
 

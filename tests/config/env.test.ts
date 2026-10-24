@@ -86,6 +86,25 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...baseEnv, PLUGINS: 'analytics,nope' })).toThrow(/PLUGINS/);
   });
 
+  it('defaults every quota to unlimited and keeps the alert threshold within (0, 1]', () => {
+    expect(loadEnv(baseEnv)).toMatchObject({
+      QUOTA_MAX_COURSES: 0,
+      QUOTA_MAX_LEARNERS: 0,
+      QUOTA_MAX_ATTEMPTS_PER_MONTH: 0,
+      QUOTA_MAX_STORAGE_MB: 0,
+      QUOTA_ALERT_THRESHOLD: 0.8,
+    });
+    resetEnvForTests();
+    expect(loadEnv({ ...baseEnv, QUOTA_MAX_STORAGE_MB: '512', QUOTA_ALERT_THRESHOLD: '1' })).toMatchObject({
+      QUOTA_MAX_STORAGE_MB: 512,
+      QUOTA_ALERT_THRESHOLD: 1,
+    });
+    resetEnvForTests();
+    expect(() => loadEnv({ ...baseEnv, QUOTA_ALERT_THRESHOLD: '0' })).toThrow(/QUOTA_ALERT_THRESHOLD/);
+    resetEnvForTests();
+    expect(() => loadEnv({ ...baseEnv, QUOTA_MAX_COURSES: '-1' })).toThrow(/QUOTA_MAX_COURSES/);
+  });
+
   it('caches the parsed env across calls', () => {
     const a = loadEnv(baseEnv);
     const b = loadEnv({ ...baseEnv, PORT: '9999' });
