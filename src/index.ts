@@ -46,6 +46,8 @@ export type {
 export { generateApiKey, hashApiKey } from './auth/api-key.js';
 export { TenantRateLimiter } from './http/rate-limit.js';
 export type { RateLimitDecision, TenantRateLimiterOptions } from './http/rate-limit.js';
+export { QUOTA_RESOURCES, QuotaExceededError, TenantQuotas } from './quotas/index.js';
+export type { QuotaLimits, QuotaLimitsResolver, QuotaResource, TenantUsage } from './quotas/index.js';
 export {
   applyAuStatements,
   Cmi5Error,

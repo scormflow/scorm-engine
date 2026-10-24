@@ -124,8 +124,13 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
           out[op] = {};
           for (const field of Object.keys(args[op])) {
             const values = found.map((r) => r[field]).filter((v) => v != null) as number[];
-            const sum = values.reduce((s, v) => s + v, 0);
-            out[op][field] = values.length === 0 ? null : op === '_sum' ? sum : sum / values.length;
+            if (values.length === 0) {
+              out[op][field] = null;
+              continue;
+            }
+            // No seed value, so BigInt columns (sizeBytes) sum as BigInt like Prisma's do.
+            const sum = values.reduce((s, v) => s + v);
+            out[op][field] = op === '_sum' ? sum : sum / values.length;
           }
         }
         if (args._count) out._count = { _all: found.length };

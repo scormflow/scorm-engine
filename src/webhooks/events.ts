@@ -32,6 +32,8 @@ export const WEBHOOK_EVENT_TYPES = [
   'xapi.statement.stored',
   // AI analytics: a config's monthly token usage reached its alert threshold or cap.
   'ai.budget.alert',
+  // Quotas: a tenant's usage of a resource reached the alert threshold or the limit.
+  'tenant.quota.alert',
   // Sent only by the "send test event" endpoint.
   'webhook.test',
 ] as const;

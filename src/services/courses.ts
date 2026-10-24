@@ -6,6 +6,7 @@ import { ingestScormPackage, PackageIngestError, type ParsedManifest } from '../
 import { tenantKey } from '../storage/scoped.js';
 import { headColumns, packageSha256, releaseData } from '../versioning/service.js';
 import type { StorageAdapter } from '../storage/types.js';
+import type { TenantQuotas } from '../quotas/index.js';
 import { validateScormPackage } from '../validator/validate.js';
 import type { PackageValidationReport, ValidatePackageOptions } from '../validator/types.js';
 
@@ -38,6 +39,8 @@ export interface CreateCourseInput {
 export interface CreateCourseDeps {
   prisma: PrismaClient;
   storage: StorageAdapter;
+  /** Enforces the tenant's course and storage quotas; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
 }
 
 export interface ValidatePackageDeps {
@@ -52,7 +55,8 @@ export type ValidationReport = PackageValidationReport;
  * Flow:
  *  1. Parse the manifest from the in-memory buffer (fail fast on bad packages).
  *  2. Allocate a course ID up-front so the storage prefix is stable.
- *  3. Extract package files to storage under that prefix.
+ *  3. Extract package files to storage under that prefix, then check the
+ *     storage quota against the extracted size.
  *  4. Persist Course + Sco rows and release 1 (`CourseVersion`) in one transaction.
  *
  * If DB persistence fails after extraction, the storage files are deleted to avoid orphans.
@@ -62,7 +66,9 @@ export async function createCourseFromUpload(
   deps: CreateCourseDeps,
 ): Promise<Course> {
   const { tenantId, buffer, titleOverride, versionLabel, releaseNotes } = input;
-  const { prisma, storage } = deps;
+  const { prisma, storage, quotas } = deps;
+
+  await quotas?.reserve(tenantId, 'courses');
 
   const courseId = randomUUID();
   const storagePrefix = tenantKey(tenantId, 'courses', courseId);
@@ -74,6 +80,13 @@ export async function createCourseFromUpload(
     if (err instanceof PackageIngestError) {
       throw mapIngestError(err);
     }
+    throw err;
+  }
+
+  try {
+    await quotas?.reserve(tenantId, 'storageBytes', ingest.sizeBytes);
+  } catch (err) {
+    await storage.delete(storagePrefix).catch(() => undefined);
     throw err;
   }
 

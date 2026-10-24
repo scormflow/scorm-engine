@@ -11,11 +11,13 @@ import type { StorageAdapter } from '../../storage/types.js';
 import { serializeManifest } from '../../services/courses.js';
 import type { EventSink } from '../../webhooks/events.js';
 import { createCourseVersionService, CourseVersionError, LABEL_PATTERN } from '../../versioning/index.js';
+import { QuotaExceededError, type TenantQuotas } from '../../quotas/index.js';
 
 export interface CoursesRouteDeps {
   prisma: PrismaClient;
   storage: StorageAdapter;
   events?: EventSink | undefined;
+  quotas?: TenantQuotas | undefined;
 }
 
 const COURSE_INCLUDE = {
@@ -24,13 +26,16 @@ const COURSE_INCLUDE = {
 } as const;
 
 export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
-  const { prisma, storage } = deps;
+  const { prisma, storage, quotas } = deps;
   const versions = createCourseVersionService(deps);
 
   return async function (app: FastifyInstance): Promise<void> {
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof CourseVersionError) {
         return reply.code(err.status).send({ code: err.code, message: err.message });
+      }
+      if (err instanceof QuotaExceededError) {
+        return reply.code(err.status).send({ code: err.code, message: err.message, details: err.details });
       }
       return reply.send(err);
     });
@@ -53,7 +58,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
             versionLabel: label,
             releaseNotes: readField(file, 'releaseNotes'),
           },
-          { prisma, storage },
+          { prisma, storage, quotas },
         );
         const full = await prisma.course.findUniqueOrThrow({
           where: { id: course.id },

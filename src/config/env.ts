@@ -59,6 +59,17 @@ const baseSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().min(0).default(0),
   RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
 
+  // Per-tenant quotas; 0 (the default) means unlimited. Uploads and attempt
+  // starts that would go over get 403 `quota_exceeded`. `tenant.quota.alert`
+  // fires when usage crosses QUOTA_ALERT_THRESHOLD (a fraction of the limit)
+  // and again when it reaches the limit. Embedders set per-tenant limits (from
+  // a billing plan, say) with `buildApp({ quotaLimitsFor })`.
+  QUOTA_MAX_COURSES: z.coerce.number().int().min(0).default(0),
+  QUOTA_MAX_LEARNERS: z.coerce.number().int().min(0).default(0),
+  QUOTA_MAX_ATTEMPTS_PER_MONTH: z.coerce.number().int().min(0).default(0),
+  QUOTA_MAX_STORAGE_MB: z.coerce.number().int().min(0).default(0),
+  QUOTA_ALERT_THRESHOLD: z.coerce.number().gt(0).max(1).default(0.8),
+
   // Completion certificates. When enabled, an attempt that is completed and not
   // failed gets a PDF certificate automatically. CERTIFICATE_VERIFY_BASE_URL is
   // the public page a reader checks a certificate at; the serial is appended
