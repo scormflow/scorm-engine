@@ -348,10 +348,14 @@ export function renderPlayerPage(opts: PlayerPageOptions): string {
     cmi: opts.cmi,
     ...(opts.replay ? { replay: opts.replay } : {}),
   };
-  const bg = opts.theme === 'light' ? '#ffffff' : '#0b0d12';
+  // Both are request-derived (theme from the query, apiBase from the Host
+  // header), so never interpolate them raw: pin theme to the known set and
+  // attribute-escape apiBase before it reaches the HTML.
+  const theme = opts.theme === 'light' || opts.theme === 'dark' ? opts.theme : 'auto';
+  const bg = theme === 'light' ? '#ffffff' : '#0b0d12';
 
   return `<!doctype html>
-<html lang="en" data-theme="${opts.theme}">
+<html lang="en" data-theme="${theme}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -361,7 +365,7 @@ export function renderPlayerPage(opts: PlayerPageOptions): string {
   iframe { border: 0; width: 100%; height: 100%; display: block; }
 </style>
 <script>${renderBridgeConfig(config)}</script>
-<script src="${opts.apiBase}/runtime.js"></script>
+<script src="${escapeAttr(opts.apiBase)}/runtime.js"></script>
 </head>
 <body>
 <iframe id="sco" title="SCORM content" src="${escapeAttr(opts.contentUrl)}"

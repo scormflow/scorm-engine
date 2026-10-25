@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { renderBridgeConfig, renderRuntimeBridge, type BridgeReplayConfig } from '../../src/http/runtime-bridge.js';
+import {
+  renderBridgeConfig,
+  renderPlayerPage,
+  renderRuntimeBridge,
+  type BridgeReplayConfig,
+  type PlayerPageOptions,
+} from '../../src/http/runtime-bridge.js';
 
 /**
  * Runs the served bridge script against a minimal fake browser: EventTarget
@@ -239,5 +245,32 @@ describe('renderBridgeConfig', () => {
     });
     expect(out).not.toContain('</script>');
     expect(out.startsWith('window.__SCORMFLOW__ = {')).toBe(true);
+  });
+});
+
+describe('renderPlayerPage', () => {
+  const page = (overrides: Partial<PlayerPageOptions>) =>
+    renderPlayerPage({
+      apiBase: 'https://engine.test/api/v1',
+      attemptId: 'a',
+      token: 't',
+      version: 'SCORM_1_2',
+      cmi: {},
+      contentUrl: 'https://engine.test/content/index.html',
+      theme: 'auto',
+      ...overrides,
+    });
+
+  it('attribute-escapes a request-derived apiBase', () => {
+    const html = page({ apiBase: 'https://evil.test"><script>alert(1)</script><x a="' });
+    expect(html).not.toContain('"><script>alert(1)');
+    expect(html).toContain('src="https://evil.test&quot;>&lt;script>');
+  });
+
+  it('falls back to auto for a theme outside the known set', () => {
+    const html = page({ theme: '"><script>alert(1)</script>' as PlayerPageOptions['theme'] });
+    expect(html).toContain('data-theme="auto"');
+    expect(html).not.toContain('<script>alert(1)');
+    expect(page({ theme: 'light' })).toContain('data-theme="light"');
   });
 });
