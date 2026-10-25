@@ -14,6 +14,7 @@ import { createTestEnv } from '../helpers/test-env.js';
 import { MemoryStorage } from '../helpers/memory-storage.js';
 import { createMemoryDb, type MemoryDb } from '../helpers/memory-db.js';
 import { buildScormZip } from '../helpers/scorm-fixture.js';
+import { buildCmi5Zip, cmi5Xml, multipart as cmi5Multipart } from '../helpers/cmi5-fixture.js';
 
 const TENANT = 'tenant_quotas';
 const API_KEY = 'sk_test_quotas';
@@ -96,6 +97,30 @@ describe('TenantQuotas', () => {
       status: 403,
       message: 'Storage quota exceeded: 700 of 1000 bytes used, this upload needs 301 more',
     });
+  });
+
+  it('counts cmi5 courses, registrations, distinct actors and package size alongside SCORM', async () => {
+    const { db, quotas } = setup({});
+    db.tables.courses.push({ id: 'c1', tenantId: TENANT });
+    db.tables.courseVersions.push({ id: 'v1', tenantId: TENANT, sizeBytes: 400n });
+    db.tables.learners.push({ id: 'l1', tenantId: TENANT });
+    db.tables.attempts.push({ id: 'a1', tenantId: TENANT, startedAt: NOW });
+    db.tables.cmi5Courses.push(
+      { id: 'k1', tenantId: TENANT, sizeBytes: 250n },
+      { id: 'k2', tenantId: TENANT, sizeBytes: 0n },
+      { id: 'k3', tenantId: 'someone_else', sizeBytes: 999n },
+    );
+    db.tables.cmi5Registrations.push(
+      { id: 'r1', tenantId: TENANT, actorIfi: 'mbox:mailto:ada@example.com', createdAt: NOW },
+      { id: 'r2', tenantId: TENANT, actorIfi: 'mbox:mailto:ada@example.com', createdAt: NOW },
+      { id: 'r3', tenantId: TENANT, actorIfi: 'mbox:mailto:grace@example.com', createdAt: new Date('2026-09-30T12:00:00Z') },
+    );
+
+    const { quotas: usage } = await quotas.usage(TENANT);
+    expect(usage.courses.used).toBe(3);
+    expect(usage.learners.used).toBe(3);
+    expect(usage.attemptsPerMonth.used).toBe(3);
+    expect(usage.storageBytes.used).toBe(650);
   });
 
   it('alerts once when crossing the threshold and once when the quota fills', async () => {
@@ -225,6 +250,76 @@ describe('quota enforcement', () => {
     expect(res.statusCode).toBe(403);
     expect(res.json().details).toMatchObject({ resource: 'learners', limit: 1, used: 1 });
     expect(db.tables.learners.map((l) => l.externalId)).toEqual(['ada']);
+  });
+
+  const importCmi5 = (file: Buffer = buildCmi5Zip(), filename?: string) => {
+    const { payload, headers } = cmi5Multipart(file, filename);
+    return app.inject({ method: 'POST', url: '/api/v1/cmi5/courses', payload, headers: { ...headers, ...apiKey } });
+  };
+
+  const registerCmi5 = (courseId: string, name: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/cmi5/registrations',
+      headers: apiKey,
+      payload: { courseId, actor: { objectType: 'Agent', mbox: `mailto:${name}@example.com` } },
+    });
+
+  it('counts SCORM and cmi5 courses against one course quota', async () => {
+    await start({ QUOTA_MAX_COURSES: 2 });
+    expect((await upload()).statusCode).toBe(201);
+    const cmi5 = await importCmi5();
+    expect(cmi5.statusCode).toBe(201);
+
+    const refused = await importCmi5();
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'quota_exceeded', details: { resource: 'courses', limit: 2, used: 2 } });
+    expect((await upload()).statusCode).toBe(403);
+    expect(db.tables.cmi5Courses).toHaveLength(1);
+
+    await app.inject({ method: 'DELETE', url: `/api/v1/cmi5/courses/${cmi5.json().id}`, headers: apiKey });
+    expect((await importCmi5()).statusCode).toBe(201);
+  });
+
+  it('records cmi5 package size and removes the files when it does not fit the storage quota', async () => {
+    let storageBytes = 1_000_000;
+    await start({}, () => ({ storageBytes }));
+
+    expect((await importCmi5()).statusCode).toBe(201);
+    const stored = storage.files.size;
+    const size = Number(db.tables.cmi5Courses[0]!.sizeBytes);
+    expect(size).toBeGreaterThan(0);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/usage', headers: apiKey })).json().quotas.storageBytes.used).toBe(size);
+
+    storageBytes = size + 1;
+    const res = await importCmi5();
+    expect(res.statusCode).toBe(403);
+    expect(res.json().details).toMatchObject({ resource: 'storageBytes', used: size });
+    expect(storage.files.size).toBe(stored);
+    expect(db.tables.cmi5Courses).toHaveLength(1);
+
+    // A structure-only import stores nothing, so it fits regardless.
+    const xml = cmi5Xml({ au1Url: 'https://cdn.example.com/au1.html', au2Url: 'https://cdn.example.com/au2.html' });
+    expect((await importCmi5(Buffer.from(xml), 'cmi5.xml')).statusCode).toBe(201);
+  });
+
+  it('counts cmi5 registrations as attempts and new actors as learners', async () => {
+    await start({ QUOTA_MAX_LEARNERS: 1, QUOTA_MAX_ATTEMPTS_PER_MONTH: 3 });
+    const courseId = (await importCmi5()).json().id;
+
+    expect((await registerCmi5(courseId, 'ada')).statusCode).toBe(201);
+    expect((await registerCmi5(courseId, 'ada')).statusCode).toBe(201);
+    const newcomer = await registerCmi5(courseId, 'grace');
+    expect(newcomer.statusCode).toBe(403);
+    expect(newcomer.json().details).toMatchObject({ resource: 'learners', limit: 1, used: 1 });
+
+    const scorm = (await upload()).json();
+    expect((await startAttempt(scorm.id, 'ada')).json().details).toMatchObject({ resource: 'learners' });
+    expect((await registerCmi5(courseId, 'ada')).statusCode).toBe(201);
+    const overMonth = await registerCmi5(courseId, 'ada');
+    expect(overMonth.statusCode).toBe(403);
+    expect(overMonth.json().details).toMatchObject({ resource: 'attemptsPerMonth', limit: 3, used: 3 });
+    expect(db.tables.cmi5Registrations).toHaveLength(3);
   });
 
   it('reports usage against each limit on GET /usage, with null for unlimited resources', async () => {

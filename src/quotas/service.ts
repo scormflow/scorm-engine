@@ -10,6 +10,10 @@ import type { EventSink } from '../webhooks/events.js';
  * from the database at check time, so nothing has to be kept in sync: deleting
  * a course frees its slot and its storage straight away.
  *
+ * cmi5 counts alongside SCORM: a cmi5 course is a course, a cmi5 registration
+ * an attempt, and each distinct cmi5 actor a learner. cmi5 actors and SCORM
+ * learners are identified differently, so one person using both counts twice.
+ *
  * Checks run before the work they guard and are not transactional, so two
  * concurrent requests can both take the last free slot.
  */
@@ -115,16 +119,35 @@ export class TenantQuotas {
   private async used(tenantId: string, resource: QuotaResource): Promise<number> {
     const { prisma } = this.options;
     switch (resource) {
-      case 'courses':
-        return prisma.course.count({ where: { tenantId } });
-      case 'learners':
-        return prisma.learner.count({ where: { tenantId } });
-      case 'attemptsPerMonth':
-        return prisma.attempt.count({ where: { tenantId, startedAt: { gte: monthBounds(this.now()).start } } });
+      case 'courses': {
+        const [scorm, cmi5] = await Promise.all([
+          prisma.course.count({ where: { tenantId } }),
+          prisma.cmi5Course.count({ where: { tenantId } }),
+        ]);
+        return scorm + cmi5;
+      }
+      case 'learners': {
+        const [scorm, cmi5Actors] = await Promise.all([
+          prisma.learner.count({ where: { tenantId } }),
+          prisma.cmi5Registration.findMany({ where: { tenantId }, distinct: ['actorIfi'], select: { actorIfi: true } }),
+        ]);
+        return scorm + cmi5Actors.length;
+      }
+      case 'attemptsPerMonth': {
+        const start = monthBounds(this.now()).start;
+        const [scorm, cmi5] = await Promise.all([
+          prisma.attempt.count({ where: { tenantId, startedAt: { gte: start } } }),
+          prisma.cmi5Registration.count({ where: { tenantId, createdAt: { gte: start } } }),
+        ]);
+        return scorm + cmi5;
+      }
       case 'storageBytes': {
         // Every release keeps its own copy of the package, so storage is the sum over releases.
-        const sum = await prisma.courseVersion.aggregate({ where: { tenantId }, _sum: { sizeBytes: true } });
-        return Number(sum._sum.sizeBytes ?? 0);
+        const [releases, cmi5] = await Promise.all([
+          prisma.courseVersion.aggregate({ where: { tenantId }, _sum: { sizeBytes: true } }),
+          prisma.cmi5Course.aggregate({ where: { tenantId }, _sum: { sizeBytes: true } }),
+        ]);
+        return Number(releases._sum.sizeBytes ?? 0) + Number(cmi5._sum.sizeBytes ?? 0);
       }
     }
   }

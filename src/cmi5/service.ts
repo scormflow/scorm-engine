@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 
 import type { PrismaClient } from '../db/client.js';
 import { readZipEntry, extractZipToStorage, ZipExtractionError } from '../parser/zip.js';
+import type { TenantQuotas } from '../quotas/index.js';
 import { tenantKey } from '../storage/scoped.js';
 import type { StorageAdapter } from '../storage/types.js';
 import { lrsAuthority } from '../xapi/authority.js';
@@ -144,19 +145,31 @@ export interface ImportCourseInput extends Cmi5PackageSource {
   titleOverride?: string | undefined;
 }
 
-export async function importCmi5Course(
-  input: ImportCourseInput,
-  deps: { prisma: PrismaClient; storage: StorageAdapter },
-): Promise<string> {
+export interface ImportCourseDeps {
+  prisma: PrismaClient;
+  storage: StorageAdapter;
+  /** Enforces the tenant's course and storage quotas; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
+}
+
+export async function importCmi5Course(input: ImportCourseInput, deps: ImportCourseDeps): Promise<string> {
   const { structure, isZip } = await readCourseStructure(input);
+  await deps.quotas?.reserve(input.tenantId, 'courses');
   const courseId = randomUUID();
   const storageKey = isZip ? tenantKey(input.tenantId, 'cmi5', courseId) : null;
 
+  let sizeBytes = 0;
   if (storageKey) {
     try {
-      await extractZipToStorage(input.buffer, deps.storage, storageKey);
+      sizeBytes = (await extractZipToStorage(input.buffer, deps.storage, storageKey)).totalBytes;
     } catch (err) {
       if (err instanceof ZipExtractionError) throw new Cmi5Error(422, 'invalid_package', err.message);
+      throw err;
+    }
+    try {
+      await deps.quotas?.reserve(input.tenantId, 'storageBytes', sizeBytes);
+    } catch (err) {
+      await deps.storage.delete(storageKey).catch(() => undefined);
       throw err;
     }
   }
@@ -172,6 +185,7 @@ export async function importCmi5Course(
           title: input.titleOverride?.trim() || structure.title,
           description: structure.description,
           storageKey,
+          sizeBytes: BigInt(sizeBytes),
           structure: {
             ...structure,
             children: withBlockActivityIds(structure.children),
@@ -212,6 +226,8 @@ export interface CreateRegistrationInput {
   tenantId: string;
   courseId: string;
   actor: unknown;
+  /** Enforces the tenant's monthly attempt and learner quotas; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
 }
 
 export async function createRegistration(
@@ -228,6 +244,18 @@ export async function createRegistration(
   });
   if (!course) throw new Cmi5Error(404, 'course_not_found', 'cmi5 course not found');
 
+  const ifi = actorIfi(parsed.data);
+  if (input.quotas) {
+    // Every registration is a new attempt; only an actor the tenant has never
+    // registered takes a learner slot.
+    await input.quotas.reserve(input.tenantId, 'attemptsPerMonth');
+    const known = await prisma.cmi5Registration.findFirst({
+      where: { tenantId: input.tenantId, actorIfi: ifi },
+      select: { id: true },
+    });
+    if (!known) await input.quotas.reserve(input.tenantId, 'learners');
+  }
+
   const id = randomUUID();
   await prisma.cmi5Registration.create({
     data: {
@@ -235,7 +263,7 @@ export async function createRegistration(
       tenantId: input.tenantId,
       courseId: course.id,
       actor: parsed.data as Prisma.InputJsonValue,
-      actorIfi: actorIfi(parsed.data),
+      actorIfi: ifi,
       auState: {},
     },
   });

@@ -23,6 +23,7 @@ import {
   waiveAu,
 } from '../../cmi5/index.js';
 import type { EventSink } from '../../webhooks/index.js';
+import { QuotaExceededError, type TenantQuotas } from '../../quotas/index.js';
 import { contentTypeFor } from './content.js';
 
 export interface Cmi5RouteDeps {
@@ -30,6 +31,8 @@ export interface Cmi5RouteDeps {
   storage: StorageAdapter;
   env: Env;
   events?: EventSink | undefined;
+  /** Course, storage, learner and monthly attempt quotas; unlimited when omitted. */
+  quotas?: TenantQuotas | undefined;
 }
 
 /** A learner named either by a full xAPI actor or by an id in the engine's account namespace. */
@@ -69,12 +72,15 @@ interface WaiveBody {
  * statement rules on whatever the AU sends back.
  */
 export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
-  const { prisma, storage, env } = deps;
+  const { prisma, storage, env, quotas } = deps;
 
   return async function (app: FastifyInstance): Promise<void> {
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof Cmi5Error) {
         return reply.code(err.status).send({ code: err.code, message: err.message });
+      }
+      if (err instanceof QuotaExceededError) {
+        return reply.code(err.status).send({ code: err.code, message: err.message, details: err.details });
       }
       return reply.send(err);
     });
@@ -85,7 +91,10 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
 
     app.post('/courses', auth, async (req, reply) => {
       const { buffer, title } = await readUpload(req);
-      const id = await importCmi5Course({ tenantId: req.tenantId, buffer, titleOverride: title }, { prisma, storage });
+      const id = await importCmi5Course(
+        { tenantId: req.tenantId, buffer, titleOverride: title },
+        { prisma, storage, quotas },
+      );
       reply.code(201);
       return serializeCourse(await loadCourse(req.tenantId, id));
     });
@@ -141,7 +150,7 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
       const preferences =
         body.learnerPreferences === undefined ? undefined : parseLearnerPreferences(body.learnerPreferences);
 
-      const id = await createRegistration({ tenantId: req.tenantId, courseId: body.courseId, actor }, prisma);
+      const id = await createRegistration({ tenantId: req.tenantId, courseId: body.courseId, actor, quotas }, prisma);
       if (preferences) await setLearnerPreferences(req.tenantId, actor, preferences, prisma);
       reply.code(201);
       return getRegistrationView(req.tenantId, id, prisma);

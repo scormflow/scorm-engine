@@ -475,6 +475,9 @@ model Cmi5Course {
   /// Storage prefix of the extracted package, or null for a structure-only
   /// import whose AUs are all hosted elsewhere.
   storageKey  String?
+  /// Uncompressed size of the extracted package; 0 for a structure-only import.
+  /// Counted against the tenant's storage quota.
+  sizeBytes   BigInt   @default(0)
   /// Parsed course structure (blocks + AU ids), as returned by the parser.
   structure   Json
   createdAt   DateTime @default(now())
