@@ -47,6 +47,8 @@ info:
     plan). An upload, release or attempt start that would go over gets `403`
     with code `quota_exceeded` and `details` naming the resource, its limit and
     current usage; nothing is written. Resuming an open attempt never counts.
+    cmi5 counts too: course imports against courses and storage, each
+    registration against attempts, and each new actor against learners.
     `GET /usage` reports usage against every limit, and `tenant.quota.alert`
     fires as usage crosses the alert threshold and again when a quota fills.
   contact:
@@ -1626,6 +1628,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Cmi5Course' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/QuotaExceeded' }
         '422':
           description: Invalid package or course structure
           content:
@@ -1691,6 +1694,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Cmi5Registration' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/QuotaExceeded' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /cmi5/learner-preferences:

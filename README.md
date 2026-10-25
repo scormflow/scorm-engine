@@ -506,8 +506,12 @@ the uncompressed size of every stored release.
 (level `threshold`) when a resource crosses `QUOTA_ALERT_THRESHOLD` of its
 limit and again (level `exhausted`) when it fills — subscribe a webhook to
 drive upgrade prompts or plan changes. Checks are not transactional:
-concurrent requests can both take the last free slot. cmi5 courses and
-registrations are not counted yet.
+concurrent requests can both take the last free slot.
+
+cmi5 shares the same quotas: an imported cmi5 course counts as a course (and
+its extracted package against storage), each registration as an attempt, and
+each actor the tenant has not registered before as a learner. cmi5 actors and
+SCORM learners are identified differently, so someone using both counts twice.
 
 ---
 
