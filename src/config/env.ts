@@ -26,6 +26,11 @@ const baseSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_ATTEMPT_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
 
+  // Server-side pepper mixed into the API-key HMAC so a leaked key table can't be
+  // reversed with precomputed hashes. Optional, but set a strong value in
+  // production; changing it invalidates every existing API key.
+  API_KEY_PEPPER: emptyAsUndefined(z.string().min(16, 'API_KEY_PEPPER must be at least 16 characters').optional()),
+
   // How the runtime treats CMI writes that fail validation.
   //  - lenient (default): mirror certified LMSes — accept the value, surface a
   //    warning. Keeps real-world non-compliant content working.

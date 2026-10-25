@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
@@ -12,8 +12,14 @@ declare module 'fastify' {
   }
 }
 
-export function hashApiKey(plaintext: string): string {
-  return createHash('sha256').update(plaintext).digest('hex');
+/**
+ * Hash an API key for storage/lookup: HMAC-SHA256 keyed with `API_KEY_PEPPER`,
+ * so a leaked key table can't be reversed with precomputed hashes. Deliberately
+ * fast and deterministic (not a KDF): keys are high-entropy random and the hash
+ * must stay indexable for `findUnique`. Changing the pepper invalidates all keys.
+ */
+export function hashApiKey(plaintext: string, pepper: string = process.env.API_KEY_PEPPER ?? ''): string {
+  return createHmac('sha256', pepper).update(plaintext).digest('hex');
 }
 
 export interface GeneratedKey {

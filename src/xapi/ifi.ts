@@ -24,7 +24,9 @@ export function actorIfi(actor: Actor): string {
       .map((m) => agentIfi(m))
       .filter((v): v is string => Boolean(v))
       .sort();
-    const digest = createHash('sha1').update(members.join('\n')).digest('hex');
+    // Internal identity derivation for an anonymous group (our own `group:` IFI
+    // convention, not the spec's mbox_sha1sum). SHA-256 to avoid a weak hash.
+    const digest = createHash('sha256').update(members.join('\n')).digest('hex');
     return `group:${digest}`;
   }
 
