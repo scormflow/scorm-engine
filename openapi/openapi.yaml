@@ -34,8 +34,10 @@ info:
     ## Rate limiting
     When the operator sets `RATE_LIMIT_MAX`, each tenant may make that many
     authenticated requests per `RATE_LIMIT_WINDOW_SECONDS` window — one budget
-    shared by all of its API keys, attempt tokens and cmi5 sessions. Counted
-    responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and
+    shared by all of its API keys, attempt tokens and cmi5 sessions. Public
+    routes that authenticate in the handler (content files, `/play`,
+    `/runtime.js`, the cmi5 fetch and content URLs, certificate verification)
+    get the same budget per client IP instead. Counted responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and
     `X-RateLimit-Reset` (seconds until the window refills). A request over budget
     gets `429` with code `rate_limited` and a `Retry-After` header, and was not
     processed, so it is safe to retry after that delay. Limits are enforced per

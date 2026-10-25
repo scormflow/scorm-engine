@@ -551,7 +551,7 @@ Database: PostgreSQL (production) or SQLite (dev). ORM: Prisma. Schema in [`pris
 | `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` | Point the `s3` driver at R2 / MinIO / another S3-compatible store; MinIO needs path style |
 | `S3_SESSION_TOKEN` | Only for temporary (STS) credentials |
 | `STORAGE_PREFIX` | Optional namespace for every stored key (tenant files sit under `tenants/<id>/` beneath it) |
-| `RATE_LIMIT_MAX` | Authenticated requests each tenant may make per window; `0` disables (default 0) |
+| `RATE_LIMIT_MAX` | Authenticated requests each tenant may make per window, and public-route requests per client IP; `0` disables (default 0) |
 | `RATE_LIMIT_WINDOW_SECONDS` | Rate-limit window length (default 60) |
 | `QUOTA_MAX_COURSES`, `QUOTA_MAX_LEARNERS` | Per-tenant course and learner caps; `0` = unlimited (default 0) |
 | `QUOTA_MAX_ATTEMPTS_PER_MONTH` | New attempts each tenant may start per calendar month (UTC); `0` = unlimited |
@@ -559,6 +559,7 @@ Database: PostgreSQL (production) or SQLite (dev). ORM: Prisma. Schema in [`pris
 | `QUOTA_ALERT_THRESHOLD` | Fraction of a quota at which `tenant.quota.alert` fires (default 0.8) |
 | `JWT_SECRET` | Signing secret for runtime tokens |
 | `JWT_ATTEMPT_TTL_SECONDS` | Lifetime of an attempt-scoped player token |
+| `API_KEY_PEPPER` | Server secret mixed into API-key hashes (min 16 chars); changing it invalidates every key |
 | `SCORM_VALIDATION_MODE` | `lenient` (default) or `strict` CMI write validation |
 | `XAPI_AUTHORITY_HOMEPAGE` | Home page of the `authority` the LRS stamps on statements |
 | `XAPI_REQUIRE_PRECONDITIONS` | Require `If-Match` / `If-None-Match` on State API writes |
