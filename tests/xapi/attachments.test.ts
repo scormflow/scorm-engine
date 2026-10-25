@@ -82,6 +82,11 @@ describe('multipart codec', () => {
     expect(() => parseStatementUpload(raw, 'multipart/mixed; boundary=b1')).toThrow(/closing boundary/);
   });
 
+  it('rejects a part header named after an Object prototype key', () => {
+    const raw = Buffer.from('--b1\r\n__proto__: x\r\n\r\n[]\r\n--b1--\r\n');
+    expect(() => parseMultipart(raw, 'b1')).toThrow(/illegal header name/);
+  });
+
   it('rejects a request without a boundary', () => {
     expect(() => parseStatementUpload(Buffer.from(''), 'multipart/mixed')).toThrow(/no boundary/);
   });

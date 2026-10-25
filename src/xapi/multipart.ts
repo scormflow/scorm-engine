@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
+import { isSafeKey } from '../core/safe-key.js';
 import { XapiError } from './errors.js';
 
 /**
@@ -68,7 +69,10 @@ function splitPart(raw: Buffer, fail: (message: string) => never): MultipartPart
   for (const line of raw.subarray(0, end).toString('latin1').split('\r\n')) {
     const colon = line.indexOf(':');
     if (colon <= 0) fail(`invalid header line ${JSON.stringify(line)}`);
-    headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim();
+    const name = line.slice(0, colon).trim().toLowerCase();
+    // The header name is attacker-controlled; never let it pollute the prototype.
+    if (!isSafeKey(name)) fail(`illegal header name ${JSON.stringify(name)}`);
+    headers[name] = line.slice(colon + 1).trim();
   }
   return { headers, body: raw.subarray(end + HEADER_END.length) };
 }

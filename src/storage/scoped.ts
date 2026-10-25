@@ -12,6 +12,19 @@ import type { StorageAdapter } from './types.js';
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
+/**
+ * Strip leading and trailing `/` with a single linear scan. A regex like
+ * `/^\/+|\/+$/` backtracks polynomially on long runs of slashes, so scan the
+ * ends by hand instead.
+ */
+export function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47 /* '/' */) start++;
+  while (end > start && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(start, end);
+}
+
 /** The root every key for `tenantId` lives under. Throws on ids that could escape it. */
 export function tenantPrefix(tenantId: string): string {
   if (!SAFE_SEGMENT.test(tenantId)) {
@@ -43,7 +56,7 @@ export class PrefixedStorage implements StorageAdapter {
   readonly #prefix: string;
 
   constructor(inner: StorageAdapter, prefix: string) {
-    const trimmed = prefix.replace(/^\/+|\/+$/g, '');
+    const trimmed = trimSlashes(prefix);
     if (!trimmed || trimmed.split('/').some((s) => s === '' || s === '.' || s === '..')) {
       throw new Error(`Invalid storage prefix: ${JSON.stringify(prefix)}`);
     }
