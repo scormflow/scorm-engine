@@ -77,8 +77,6 @@ const FORMATS: StatementFormat[] = ['ids', 'exact', 'canonical'];
  *    than from a separate registry; see `xapi/activities.ts`.
  */
 export function xapiRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
-  const { prisma } = deps;
-
   return async function (app: FastifyInstance): Promise<void> {
     // Every xAPI response advertises the version, including errors.
     app.addHook('onSend', async (_req, reply, payload) => {

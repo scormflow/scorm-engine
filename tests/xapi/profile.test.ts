@@ -47,7 +47,7 @@ describe('profile documents', () => {
     expect(read?.content.toString()).toBe('{"theme":"dark"}');
     expect(read?.contentType).toBe('application/json');
     expect(read?.etag).toBe(written.etag);
-    expect(written.etag).toMatch(/^"[0-9a-f]{40}"$/);
+    expect(written.etag).toMatch(/^"[0-9a-f]{64}"$/);
   });
 
   it('round-trips an agent profile', async () => {

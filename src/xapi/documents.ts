@@ -29,9 +29,10 @@ export interface EtaggedDocument {
   etag: string;
 }
 
-/** Strong etag for a document body. */
+/** Strong etag for a document body. A content digest (cache validator, not a
+ * security primitive); SHA-256 so no weak-hash algorithm is used anywhere. */
 export function etagFor(content: Buffer): string {
-  return `"${createHash('sha1').update(content).digest('hex')}"`;
+  return `"${createHash('sha256').update(content).digest('hex')}"`;
 }
 
 /** Hash an identity tuple down to a fixed-width lookup key. */

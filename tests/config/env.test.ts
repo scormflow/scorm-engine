@@ -134,6 +134,12 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...baseEnv, LOG_LEVEL: 'verbose' })).toThrow(/LOG_LEVEL/);
   });
 
+  it('requires a long API_KEY_PEPPER when one is set', () => {
+    expect(() => loadEnv({ ...baseEnv, API_KEY_PEPPER: 'short' })).toThrow(/API_KEY_PEPPER/);
+    resetEnvForTests();
+    expect(loadEnv({ ...baseEnv, API_KEY_PEPPER: '' }).API_KEY_PEPPER).toBeUndefined();
+  });
+
   it('rejects an invalid NODE_ENV', () => {
     expect(() => loadEnv({ ...baseEnv, NODE_ENV: 'staging' })).toThrow(/NODE_ENV/);
   });
