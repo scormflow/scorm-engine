@@ -10,8 +10,9 @@ import fp from 'fastify-plugin';
  * memory: each engine instance enforces its own budget.
  *
  * The check runs after a route's auth preHandler has resolved `req.tenantId`,
- * so unauthenticated routes (health checks, the runtime bridge, content files
- * that authenticate inside their handler) are never counted.
+ * so routes without one (health checks, the runtime bridge, content files that
+ * authenticate inside their handler) are never counted against a tenant. Those
+ * public routes opt in to `ipRateLimit`, the same budget keyed by client IP.
  */
 
 export interface RateLimitDecision {
@@ -93,10 +94,27 @@ export interface TenantRateLimitPluginOptions {
   limiter: TenantRateLimiter;
 }
 
+/** Apply a limiter decision to the reply: set the standard headers, 429 when over budget. */
+function applyDecision(reply: FastifyReply, decision: RateLimitDecision): FastifyReply | undefined {
+  const { resetSeconds } = decision;
+  reply.header('x-ratelimit-limit', decision.limit);
+  reply.header('x-ratelimit-remaining', decision.remaining);
+  reply.header('x-ratelimit-reset', resetSeconds);
+  if (!decision.allowed) {
+    reply.header('retry-after', Math.max(1, resetSeconds));
+    return reply.code(429).send({
+      code: 'rate_limited',
+      message: `Rate limit of ${decision.limit} requests per window exceeded; retry in ${Math.max(1, resetSeconds)}s`,
+    });
+  }
+  return undefined;
+}
+
 const tenantRateLimitPlugin: FastifyPluginAsync<TenantRateLimitPluginOptions> = async (app, opts) => {
   const { limiter } = opts;
   if (!limiter.enabled) {
     app.decorate('tenantRateLimit', null);
+    app.decorate('ipRateLimit', null);
     return;
   }
 
@@ -104,21 +122,20 @@ const tenantRateLimitPlugin: FastifyPluginAsync<TenantRateLimitPluginOptions> = 
     if (!req.tenantId) return;
     const decision = limiter.consume(req.tenantId);
     if (!decision) return;
+    return applyDecision(reply, decision);
+  };
 
-    const { resetSeconds } = decision;
-    reply.header('x-ratelimit-limit', decision.limit);
-    reply.header('x-ratelimit-remaining', decision.remaining);
-    reply.header('x-ratelimit-reset', resetSeconds);
-    if (!decision.allowed) {
-      reply.header('retry-after', Math.max(1, resetSeconds));
-      return reply.code(429).send({
-        code: 'rate_limited',
-        message: `Rate limit of ${decision.limit} requests per window exceeded; retry in ${Math.max(1, resetSeconds)}s`,
-      });
-    }
+  // Throttle unauthenticated routes by client IP, so a public endpoint (e.g.
+  // certificate verification) can't be hammered without a tenant credential.
+  // The `ip:` prefix keeps these counters from colliding with tenant budgets.
+  const enforceByIp: preHandlerHookHandler = async (req: FastifyRequest, reply: FastifyReply) => {
+    const decision = limiter.consume(`ip:${req.ip}`);
+    if (!decision) return;
+    return applyDecision(reply, decision);
   };
 
   app.decorate('tenantRateLimit', enforce);
+  app.decorate('ipRateLimit', enforceByIp);
 
   // Append the check after each route's own preHandlers, which is where the
   // auth guards resolve the tenant.
@@ -136,6 +153,12 @@ declare module 'fastify' {
      * registration (plugin routes); `null` when limiting is off.
      */
     tenantRateLimit: preHandlerHookHandler | null;
+    /**
+     * Per-client-IP limit check for unauthenticated public routes, which carry
+     * no tenant and so are skipped by {@link tenantRateLimit}; `null` when
+     * limiting is off.
+     */
+    ipRateLimit: preHandlerHookHandler | null;
   }
 }
 

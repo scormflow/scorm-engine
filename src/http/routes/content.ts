@@ -24,8 +24,14 @@ export function contentRoutes(deps: ContentRouteDeps): FastifyPluginAsync {
   const { prisma, storage } = deps;
 
   return async function (app: FastifyInstance): Promise<void> {
+    // This route authenticates inside the handler (API key or attempt token), so
+    // it has no auth preHandler for the tenant limiter's onRoute hook to extend.
+    // Throttle by client IP to cap unauthenticated flooding before storage/DB work.
+    const publicLimit = app.ipRateLimit ? { preHandler: app.ipRateLimit } : {};
+
     app.get<{ Params: { courseId: string; '*': string }; Querystring: { version?: string; token?: string } }>(
       '/courses/:courseId/content/*',
+      publicLimit,
       async (req, reply) => {
         const { courseId } = req.params;
         const relPath = req.params['*'] ?? '';

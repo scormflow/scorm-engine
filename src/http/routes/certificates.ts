@@ -33,6 +33,9 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
 
     const auth = { preHandler: app.requireApiKey };
     const attemptAuth = { preHandler: app.requireAttemptAccess };
+    // The verify route is public (no tenant), so the tenant limiter can't see
+    // it — throttle it by client IP instead. Empty when limiting is disabled.
+    const publicLimit = app.ipRateLimit ? { preHandler: app.ipRateLimit } : {};
 
     app.get<{
       Querystring: { learnerId?: string; courseId?: string; status?: string; limit?: string; before?: string };
@@ -48,7 +51,7 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
     );
 
     // Public: no credentials, reveals only what is printed on the certificate.
-    app.get<{ Params: { serial: string } }>('/certificates/verify/:serial', async (req, reply) => {
+    app.get<{ Params: { serial: string } }>('/certificates/verify/:serial', publicLimit, async (req, reply) => {
       const result = await certificates.verify(req.params.serial);
       if (!result) {
         return reply.code(404).send({ code: 'certificate_not_found', message: 'No certificate has this code' });
