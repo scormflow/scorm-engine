@@ -117,6 +117,20 @@ describe('per-tenant rate limiting (HTTP)', () => {
     expect((await list('sk_tenant_a')).statusCode).toBe(200);
   });
 
+  it('throttles public routes by client IP, apart from tenant budgets', async () => {
+    await build();
+    const script = (ip: string) => app.inject({ method: 'GET', url: '/api/v1/runtime.js', remoteAddress: ip });
+
+    expect((await script('10.0.0.1')).statusCode).toBe(200);
+    expect((await script('10.0.0.1')).headers['x-ratelimit-remaining']).toBe('0');
+    const res = await script('10.0.0.1');
+    expect(res.statusCode).toBe(429);
+    expect(res.json()).toMatchObject({ code: 'rate_limited' });
+
+    expect((await script('10.0.0.2')).statusCode).toBe(200);
+    expect((await list('sk_tenant_a')).statusCode).toBe(200);
+  });
+
   it('is off by default', async () => {
     await build(createTestEnv());
     for (let i = 0; i < 5; i++) {
@@ -124,6 +138,8 @@ describe('per-tenant rate limiting (HTTP)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['x-ratelimit-limit']).toBeUndefined();
     }
+    const script = await app.inject({ method: 'GET', url: '/api/v1/runtime.js' });
+    expect(script.headers['x-ratelimit-limit']).toBeUndefined();
   });
 
   it('accepts an injected limiter with per-tenant limits', async () => {

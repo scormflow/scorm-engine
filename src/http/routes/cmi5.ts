@@ -80,6 +80,10 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
     });
 
     const auth = { preHandler: app.requireApiKey };
+    // The AU-facing routes below authenticate in-handler via a one-time key /
+    // signed token, so they have no auth preHandler for the tenant limiter to
+    // extend. Throttle them by client IP to cap unauthenticated flooding.
+    const publicLimit = app.ipRateLimit ? { preHandler: app.ipRateLimit } : {};
 
     // --- Courses ----------------------------------------------------------
 
@@ -242,7 +246,7 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
 
     // The fetch URL. Authenticated by the one-time key it carries; answers in
     // the shape cmi5 §8.2.3 prescribes, including for errors.
-    app.post<{ Querystring: { session?: string; key?: string } }>('/fetch', async (req, reply) => {
+    app.post<{ Querystring: { session?: string; key?: string } }>('/fetch', publicLimit, async (req, reply) => {
       const { session, key } = req.query;
       try {
         if (!session || !key) throw new Cmi5Error(401, '2', 'Fetch URL is not valid');
@@ -263,7 +267,7 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
 
     // `/content/<token>/<path>`. Matched as one wildcard because the token is
     // longer than Fastify's path-parameter limit.
-    app.get<{ Params: { '*': string } }>('/content/*', async (req, reply) => {
+    app.get<{ Params: { '*': string } }>('/content/*', publicLimit, async (req, reply) => {
       const rest = req.params['*'] ?? '';
       const slash = rest.indexOf('/');
       const token = slash === -1 ? rest : rest.slice(0, slash);

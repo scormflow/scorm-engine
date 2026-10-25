@@ -73,6 +73,11 @@ export function embedRoutes(deps: EmbedRouteDeps): FastifyPluginAsync {
   const { prisma, env } = deps;
 
   return async function (app: FastifyInstance): Promise<void> {
+    // The public routes below (`/runtime.js`, `/play`) authenticate inside the
+    // handler, so there is no auth preHandler for the tenant limiter's onRoute
+    // hook to extend. Throttle them by client IP to cap unauthenticated flooding.
+    const publicLimit = app.ipRateLimit ? { preHandler: app.ipRateLimit } : {};
+
     // Mint a short-lived attempt token (API-key protected).
     app.post<{ Body: TokenBody }>(
       '/auth/attempt-token',
@@ -132,7 +137,7 @@ export function embedRoutes(deps: EmbedRouteDeps): FastifyPluginAsync {
     // cacheable script configured by the host page's window.__SCORMFLOW__;
     // with them it is prefixed with that config, hydrated from the attempt, so a
     // single <script> tag is enough.
-    app.get<{ Querystring: RuntimeQuery }>('/runtime.js', async (req, reply) => {
+    app.get<{ Querystring: RuntimeQuery }>('/runtime.js', publicLimit, async (req, reply) => {
       const { attemptId, token } = req.query;
       if (attemptId === undefined && token === undefined) {
         reply.header('Cache-Control', RUNTIME_CACHE);
@@ -159,6 +164,7 @@ export function embedRoutes(deps: EmbedRouteDeps): FastifyPluginAsync {
     // Self-contained player page. Token via query; content engine-hosted or external.
     app.get<{ Params: { attemptId: string }; Querystring: PlayQuery }>(
       '/play/:attemptId',
+      publicLimit,
       async (req, reply) => {
         const access = await authorize(req.query.token, req.params.attemptId);
         if ('error' in access) return reply.code(access.status).send(access.error);
