@@ -25,6 +25,9 @@ export interface MemoryDb {
     aiConfigs: Row[];
     aiCalls: Row[];
     replayEvents: Row[];
+    cmi5Courses: Row[];
+    cmi5Aus: Row[];
+    cmi5Registrations: Row[];
   };
 }
 
@@ -49,6 +52,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     aiConfigs: [],
     aiCalls: [],
     replayEvents: [],
+    cmi5Courses: [],
+    cmi5Aus: [],
+    cmi5Registrations: [],
   };
 
   // Relations each model can expand through select/include.
@@ -112,7 +118,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
         return found ? project(model, found, args) : null;
       },
       findMany: async (args: any = {}) =>
-        order(filter(args.where), args.orderBy)
+        distinct(order(filter(args.where), args.orderBy), args.distinct)
           .slice(0, args.take ?? undefined)
           .map((r) => project(model, r, args)),
       count: async (args: any = {}) => filter(args.where).length,
@@ -274,6 +280,22 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       data: {},
       createdAt: now(),
     })),
+    cmi5Course: table('cmi5Course', tables.cmi5Courses, () => ({
+      id: randomUUID(),
+      description: null,
+      storageKey: null,
+      sizeBytes: 0n,
+      createdAt: now(),
+      updatedAt: now(),
+    })),
+    cmi5Au: table('cmi5Au', tables.cmi5Aus, () => ({ id: randomUUID() })),
+    cmi5Registration: table('cmi5Registration', tables.cmi5Registrations, () => ({
+      satisfiedAt: null,
+      auState: {},
+      blockState: {},
+      createdAt: now(),
+      updatedAt: now(),
+    })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);
 
@@ -305,6 +327,18 @@ function order(rows: Row[], orderBy: Row | undefined): Row[] {
   const [key, dir] = Object.entries(orderBy)[0] as [string, 'asc' | 'desc'];
   const sorted = sortBy(rows, key);
   return dir === 'desc' ? sorted.reverse() : sorted;
+}
+
+/** Keep the first row for each combination of the `distinct` fields. */
+function distinct(rows: Row[], fields: string[] | undefined): Row[] {
+  if (!fields) return rows;
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    const key = JSON.stringify(fields.map((f) => r[f]));
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function sortBy(rows: Row[], key: string): Row[] {
