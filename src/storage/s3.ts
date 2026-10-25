@@ -12,6 +12,7 @@ import {
   type SigV4Credentials,
 } from './sigv4.js';
 import { StorageNotFoundError, type StorageAdapter } from './types.js';
+import { trimSlashes } from './scoped.js';
 
 export type S3Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -340,11 +341,11 @@ interface MultipartUpload {
 }
 
 function normalizeKey(key: string): string {
-  const rel = key.replace(/^\/+/, '');
+  const rel = trimSlashes(key);
   if (!rel || rel.split('/').some((s) => s === '..' || s === '.')) {
     throw new Error(`Invalid storage key: ${key}`);
   }
-  return rel.replace(/\/+$/, '');
+  return rel;
 }
 
 function asArray(value: unknown): unknown[] {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createStorage } from '../../src/storage/index.js';
-import { isTenantKey, PrefixedStorage, tenantKey, tenantPrefix } from '../../src/storage/scoped.js';
+import { isTenantKey, PrefixedStorage, tenantKey, tenantPrefix, trimSlashes } from '../../src/storage/scoped.js';
 import { LocalStorage } from '../../src/storage/local.js';
 import { loadEnv, resetEnvForTests } from '../../src/config/env.js';
 import { MemoryStorage } from '../helpers/memory-storage.js';
@@ -44,6 +44,15 @@ describe('PrefixedStorage', () => {
   it('rejects keys that climb out of the prefix', async () => {
     const storage = new PrefixedStorage(new MemoryStorage(), 'deploy-a');
     await expect(storage.get('../deploy-b/secret')).rejects.toThrow(/Invalid storage key/);
+  });
+
+  it('trims slash runs in linear time', () => {
+    expect(trimSlashes('//a/b//')).toBe('a/b');
+    expect(trimSlashes('///')).toBe('');
+    const started = Date.now();
+    expect(trimSlashes(`${'/'.repeat(100_000)}x${'/'.repeat(100_000)}`)).toBe('x');
+    expect(() => new PrefixedStorage(new MemoryStorage(), `${'/'.repeat(100_000)}a`)).not.toThrow();
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('rejects unusable prefixes', () => {

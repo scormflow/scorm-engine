@@ -255,6 +255,21 @@ describe('attempts runtime routes', () => {
     expect(harness.db.attempts[0].cmiSnapshot['cmi.completion_status']).toBe('banana');
   });
 
+  it('lenient: does not persist a rejected write named after an Object prototype key', async () => {
+    const attemptId = (await start({ learnerId: 'u1' })).json().attemptId;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${attemptId}/commit`,
+      headers: auth,
+      payload: { values: { constructor: 'polluted', 'cmi.score.scaled': '0.5' } },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().warnings[0].element).toBe('constructor');
+    const snapshot = harness.db.attempts[0].cmiSnapshot;
+    expect(Object.hasOwn(snapshot, 'constructor')).toBe(false);
+    expect(snapshot['cmi.score.scaled']).toBe('0.5');
+  });
+
   it('terminates an attempt and blocks further commits', async () => {
     const attemptId = (await start({ learnerId: 'u1' })).json().attemptId;
     const term = await app.inject({

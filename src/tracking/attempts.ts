@@ -12,6 +12,7 @@
  */
 import type { PrismaClient } from '../db/client.js';
 import type { ScormVersion } from '../parser/manifest.js';
+import { isSafeKey } from '../core/safe-key.js';
 import { ScormApiError } from '../runtime/errors.js';
 import { createDataModel, RuntimeSession } from '../runtime/session.js';
 import type { CmiState, CmiSummary, RuntimeContext } from '../runtime/datamodel/types.js';
@@ -579,7 +580,10 @@ export async function applyCommit(
   const snapshot = input.terminate ? session.terminate() : session.commit();
   // Lenient: overlay the raw non-conformant writes so they round-trip on resume.
   // Rollup/summary intentionally stay derived from the validated model only.
-  for (const [element, value] of rejected) snapshot.state[element] = value;
+  // `element` is a client-supplied key, so skip prototype-polluting names.
+  for (const [element, value] of rejected) {
+    if (isSafeKey(element)) snapshot.state[element] = value;
+  }
 
   const { suspended } = await recordCommit(
     {
