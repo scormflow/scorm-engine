@@ -21,6 +21,7 @@ export function createTestEnv(overrides: Partial<Env> = {}): Env {
     RATE_LIMIT_WINDOW_SECONDS: 60,
     CERTIFICATES_ENABLED: true,
     CERTIFICATE_ISSUER: 'ScormFlow Test Academy',
+    CERTIFICATE_VALIDITY_DAYS: 0,
     AI_ALLOW_PRIVATE_URLS: false,
     AI_TIMEOUT_MS: 1000,
     AI_MAX_OUTPUT_TOKENS: 1024,

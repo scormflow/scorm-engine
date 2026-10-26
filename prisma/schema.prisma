@@ -256,6 +256,8 @@ model Certificate {
 
   completedAt   DateTime
   issuedAt      DateTime  @default(now())
+  /// completedAt + CERTIFICATE_VALIDITY_DAYS at issue time; null never expires.
+  expiresAt     DateTime?
   revokedAt     DateTime?
   revokedReason String?
 
@@ -267,6 +269,7 @@ model Certificate {
   @@index([tenantId, issuedAt])
   @@index([tenantId, learnerId])
   @@index([tenantId, courseId])
+  @@index([tenantId, expiresAt])
 }
 
 model Interaction {

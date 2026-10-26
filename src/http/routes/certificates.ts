@@ -35,13 +35,22 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
     const attemptAuth = { preHandler: app.requireAttemptAccess };
 
     app.get<{
-      Querystring: { learnerId?: string; courseId?: string; status?: string; limit?: string; before?: string };
+      Querystring: {
+        learnerId?: string;
+        courseId?: string;
+        status?: string;
+        expiringWithinDays?: string;
+        limit?: string;
+        before?: string;
+      };
     }>('/certificates', auth, async (req) =>
       certificates.list({
         tenantId: req.tenantId,
         learnerId: req.query.learnerId,
         courseId: req.query.courseId,
         status: req.query.status,
+        expiringWithinDays:
+          req.query.expiringWithinDays !== undefined ? Number(req.query.expiringWithinDays) : undefined,
         limit: req.query.limit ? Number(req.query.limit) || undefined : undefined,
         before: req.query.before,
       }),

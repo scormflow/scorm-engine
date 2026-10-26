@@ -15,6 +15,8 @@ export interface CertificatePdfInput {
   scorePercent: number | null;
   completedAt: Date;
   issuedAt: Date;
+  /** Printed as "Valid until …" when the certificate expires. */
+  expiresAt?: Date | null | undefined;
   serial: string;
   /** Organization named as the issuer. */
   issuer: string;
@@ -178,6 +180,7 @@ export function renderCertificatePdf(input: CertificatePdfInput): Buffer {
   if (input.scorePercent !== null && Number.isFinite(input.scorePercent)) {
     details.unshift(`Score: ${Math.round(input.scorePercent)}%`);
   }
+  if (input.expiresAt) details.push(`Valid until ${formatCertificateDate(input.expiresAt)}`);
   ops.push('0.25 0.25 0.25 rg');
   text(details.join('   •   '), 'F1', 13, 232, 'center');
 

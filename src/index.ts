@@ -113,6 +113,7 @@ export type {
 export {
   CertificateError,
   CertificateIssuer,
+  certificateStatus,
   isCertificateEligible,
   normalizeSerial,
   renderCertificatePdf,
@@ -121,6 +122,7 @@ export {
 export type {
   CertificatePdfInput,
   CertificateSettings,
+  CertificateStatus,
   CertificateVerification,
   CertificateView,
   IssueResult,

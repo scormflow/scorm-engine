@@ -127,6 +127,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           issuer: env.CERTIFICATE_ISSUER,
           verifyBaseUrl: env.CERTIFICATE_VERIFY_BASE_URL,
           accentColor: env.CERTIFICATE_ACCENT_COLOR,
+          validityDays: env.CERTIFICATE_VALIDITY_DAYS,
         },
         events,
         app.log,

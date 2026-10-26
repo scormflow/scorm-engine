@@ -8,6 +8,7 @@ import {
   type CertificatePdfInput,
 } from '../../src/certificates/pdf.js';
 import {
+  certificateStatus,
   generateSerial,
   isCertificateEligible,
   normalizeSerial,
@@ -73,6 +74,12 @@ describe('renderCertificatePdf', () => {
     expect(stream).toContain('(REVOKED)');
   });
 
+  it('prints the expiry date only for certificates that expire', () => {
+    expect(contentStream(renderCertificatePdf(INPUT))).not.toContain('Valid until');
+    const stream = contentStream(renderCertificatePdf({ ...INPUT, expiresAt: new Date('2027-10-12T09:30:00Z') }));
+    expect(stream).toContain('Completed on 12 October 2026   \\225   Valid until 12 October 2027');
+  });
+
   it('is deterministic', () => {
     expect(renderCertificatePdf(INPUT).equals(renderCertificatePdf(INPUT))).toBe(true);
   });
@@ -118,6 +125,17 @@ describe('certificate helpers', () => {
     expect(isCertificateEligible({ completionStatus: 'COMPLETED', successStatus: 'UNKNOWN' })).toBe(true);
     expect(isCertificateEligible({ completionStatus: 'COMPLETED', successStatus: 'FAILED' })).toBe(false);
     expect(isCertificateEligible({ completionStatus: 'INCOMPLETE', successStatus: 'PASSED' })).toBe(false);
+  });
+
+  it('derives status from revocation and expiry, revocation first', () => {
+    const now = new Date('2026-10-26T12:00:00Z');
+    const past = new Date('2026-10-26T11:59:59Z');
+    const future = new Date('2026-10-27T00:00:00Z');
+    expect(certificateStatus({ revokedAt: null, expiresAt: null }, now)).toBe('valid');
+    expect(certificateStatus({ revokedAt: null, expiresAt: future }, now)).toBe('valid');
+    expect(certificateStatus({ revokedAt: null, expiresAt: past }, now)).toBe('expired');
+    expect(certificateStatus({ revokedAt: null, expiresAt: now }, now)).toBe('expired');
+    expect(certificateStatus({ revokedAt: past, expiresAt: past }, now)).toBe('revoked');
   });
 
   it('computes the printed score', () => {

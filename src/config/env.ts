@@ -62,9 +62,12 @@ const baseSchema = z.object({
   // Completion certificates. When enabled, an attempt that is completed and not
   // failed gets a PDF certificate automatically. CERTIFICATE_VERIFY_BASE_URL is
   // the public page a reader checks a certificate at; the serial is appended
-  // and printed on the PDF (leave empty to print none).
+  // and printed on the PDF (leave empty to print none). CERTIFICATE_VALIDITY_DAYS
+  // makes new certificates expire that many days after completion (0 = never);
+  // changing it does not touch certificates already issued.
   CERTIFICATES_ENABLED: boolish.default(true),
   CERTIFICATE_ISSUER: z.string().min(1).default('ScormFlow'),
+  CERTIFICATE_VALIDITY_DAYS: z.coerce.number().int().min(0).max(36_500).default(0),
   CERTIFICATE_VERIFY_BASE_URL: emptyAsUndefined(z.string().url().optional()),
   CERTIFICATE_ACCENT_COLOR: emptyAsUndefined(
     z.string().regex(/^#[0-9a-fA-F]{6}$/, 'CERTIFICATE_ACCENT_COLOR must look like #1f4e79').optional(),

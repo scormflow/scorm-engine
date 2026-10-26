@@ -55,6 +55,14 @@ describe('loadEnv', () => {
     expect(env.CERTIFICATE_ACCENT_COLOR).toBeUndefined();
   });
 
+  it('defaults certificates to never expiring and bounds CERTIFICATE_VALIDITY_DAYS', () => {
+    expect(loadEnv(baseEnv).CERTIFICATE_VALIDITY_DAYS).toBe(0);
+    resetEnvForTests();
+    expect(loadEnv({ ...baseEnv, CERTIFICATE_VALIDITY_DAYS: '365' }).CERTIFICATE_VALIDITY_DAYS).toBe(365);
+    resetEnvForTests();
+    expect(() => loadEnv({ ...baseEnv, CERTIFICATE_VALIDITY_DAYS: '-1' })).toThrow(/CERTIFICATE_VALIDITY_DAYS/);
+  });
+
   it('rejects a malformed CERTIFICATE_ACCENT_COLOR', () => {
     expect(() => loadEnv({ ...baseEnv, CERTIFICATE_ACCENT_COLOR: 'navy' })).toThrow(/CERTIFICATE_ACCENT_COLOR/);
   });

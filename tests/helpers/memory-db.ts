@@ -253,6 +253,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       id: randomUUID(),
       scorePercent: null,
       issuedAt: now(),
+      expiresAt: null,
       revokedAt: null,
       revokedReason: null,
     })),
@@ -277,17 +278,23 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
 
 /** Evaluate the subset of Prisma's where-clause grammar the engine uses. */
 function matches(row: Row, where: Row): boolean {
+  const ops = ['in', 'not', 'lt', 'lte', 'gt', 'gte'];
   for (const [key, cond] of Object.entries(where)) {
     if (cond === undefined) continue;
+    if (key === 'OR') {
+      if (!(cond as Row[]).some((c) => matches(row, c))) return false;
+      continue;
+    }
     const value = row[key];
     if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
       if ('in' in cond && !cond.in.includes(value)) return false;
       if ('not' in cond && (value ?? null) === cond.not) return false;
-      if ('lt' in cond && !(value < cond.lt)) return false;
-      if ('gte' in cond && !(value >= cond.gte)) return false;
-      if (!('in' in cond) && !('not' in cond) && !('lt' in cond) && !('gte' in cond) && !matches(row, cond)) {
-        return false;
-      }
+      // Like SQL, range filters never match null.
+      if ('lt' in cond && (value == null || !(value < cond.lt))) return false;
+      if ('lte' in cond && (value == null || !(value <= cond.lte))) return false;
+      if ('gt' in cond && (value == null || !(value > cond.gt))) return false;
+      if ('gte' in cond && (value == null || !(value >= cond.gte))) return false;
+      if (!ops.some((op) => op in cond) && !matches(row, cond)) return false;
       continue;
     }
     if (value !== cond && !(cond === null && value === undefined)) return false;

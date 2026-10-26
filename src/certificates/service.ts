@@ -35,7 +35,16 @@ export interface CertificateSettings {
   verifyBaseUrl?: string | undefined;
   /** Accent color for the PDF frame and heading, `#rrggbb`. */
   accentColor?: string | undefined;
+  /**
+   * Days a new certificate stays valid after completion; 0 or omitted never
+   * expires. Stamped at issue time, so changing it leaves issued ones alone.
+   */
+  validityDays?: number | undefined;
 }
+
+export type CertificateStatus = 'valid' | 'revoked' | 'expired';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type CertificateRow = NonNullable<Awaited<ReturnType<PrismaClient['certificate']['findFirst']>>>;
 type CertificateWithLearner = CertificateRow & { learner: { externalId: string } | null };
@@ -43,7 +52,7 @@ type CertificateWithLearner = CertificateRow & { learner: { externalId: string }
 export interface CertificateView {
   id: string;
   serial: string;
-  status: 'valid' | 'revoked';
+  status: CertificateStatus;
   attemptId: string;
   courseId: string;
   /** The learner's id in the calling system (as passed to `POST /courses/:id/attempts`). */
@@ -53,6 +62,7 @@ export interface CertificateView {
   scorePercent: number | null;
   completedAt: string;
   issuedAt: string;
+  expiresAt: string | null;
   revokedAt: string | null;
   revokedReason: string | null;
   /** Where to download the PDF with an API key. */
@@ -63,22 +73,33 @@ export interface CertificateView {
 export interface CertificateVerification {
   valid: boolean;
   serial: string;
-  status: 'valid' | 'revoked';
+  status: CertificateStatus;
   learnerName: string;
   courseTitle: string;
   issuer: string;
   completedAt: string;
   issuedAt: string;
+  expiresAt: string | null;
   revokedAt: string | null;
 }
 
 const LEARNER_SELECT = { learner: { select: { externalId: true } } } as const;
 
+/** Revocation wins over expiry: a revoked certificate stays revoked once it would have expired. */
+export function certificateStatus(
+  row: { revokedAt: Date | null; expiresAt: Date | null },
+  now = new Date(),
+): CertificateStatus {
+  if (row.revokedAt) return 'revoked';
+  if (row.expiresAt && row.expiresAt <= now) return 'expired';
+  return 'valid';
+}
+
 export function serializeCertificate(row: CertificateWithLearner): CertificateView {
   return {
     id: row.id,
     serial: row.serial,
-    status: row.revokedAt ? 'revoked' : 'valid',
+    status: certificateStatus(row),
     attemptId: row.attemptId,
     courseId: row.courseId,
     learnerId: row.learner?.externalId ?? null,
@@ -87,6 +108,7 @@ export function serializeCertificate(row: CertificateWithLearner): CertificateVi
     scorePercent: row.scorePercent ?? null,
     completedAt: row.completedAt.toISOString(),
     issuedAt: row.issuedAt.toISOString(),
+    expiresAt: row.expiresAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
     revokedReason: row.revokedReason ?? null,
     pdfUrl: `/api/v1/certificates/${row.id}/pdf`,
@@ -211,11 +233,22 @@ export class CertificateIssuer {
     learnerId?: string | undefined;
     courseId?: string | undefined;
     status?: string | undefined;
+    /** Only valid certificates that expire within this many days. */
+    expiringWithinDays?: number | undefined;
     limit?: number | undefined;
     before?: string | undefined;
   }): Promise<{ data: CertificateView[]; pagination: { nextCursor: string | null; hasMore: boolean } }> {
-    if (input.status !== undefined && input.status !== 'valid' && input.status !== 'revoked') {
-      throw new CertificateError(400, 'invalid_request', 'status must be "valid" or "revoked"');
+    if (input.status !== undefined && !['valid', 'revoked', 'expired'].includes(input.status)) {
+      throw new CertificateError(400, 'invalid_request', 'status must be "valid", "revoked" or "expired"');
+    }
+    const expiring = input.expiringWithinDays;
+    if (expiring !== undefined) {
+      if (!Number.isInteger(expiring) || expiring < 1 || expiring > 3650) {
+        throw new CertificateError(400, 'invalid_request', 'expiringWithinDays must be an integer from 1 to 3650');
+      }
+      if (input.status !== undefined && input.status !== 'valid') {
+        throw new CertificateError(400, 'invalid_request', 'expiringWithinDays only applies to valid certificates');
+      }
     }
     let before: Date | undefined;
     if (input.before) {
@@ -234,13 +267,20 @@ export class CertificateIssuer {
       learnerRowId = learner.id;
     }
     const limit = Math.min(Math.max(input.limit ?? 25, 1), 100);
+    const now = new Date();
     const rows = await this.prisma.certificate.findMany({
       where: {
         tenantId: input.tenantId,
         ...(learnerRowId ? { learnerId: learnerRowId } : {}),
         ...(input.courseId ? { courseId: input.courseId } : {}),
-        ...(input.status === 'valid' ? { revokedAt: null } : {}),
+        ...(input.status === 'valid' && expiring === undefined
+          ? { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }
+          : {}),
         ...(input.status === 'revoked' ? { revokedAt: { not: null } } : {}),
+        ...(input.status === 'expired' ? { revokedAt: null, expiresAt: { lte: now } } : {}),
+        ...(expiring !== undefined
+          ? { revokedAt: null, expiresAt: { gt: now, lte: new Date(now.getTime() + expiring * DAY_MS) } }
+          : {}),
         ...(before ? { issuedAt: { lt: before } } : {}),
       },
       orderBy: { issuedAt: 'desc' },
@@ -273,15 +313,17 @@ export class CertificateIssuer {
   async verify(serial: string): Promise<CertificateVerification | null> {
     const row = await this.prisma.certificate.findUnique({ where: { serial: normalizeSerial(serial) } });
     if (!row) return null;
+    const status = certificateStatus(row);
     return {
-      valid: !row.revokedAt,
+      valid: status === 'valid',
       serial: row.serial,
-      status: row.revokedAt ? 'revoked' : 'valid',
+      status,
       learnerName: row.learnerName,
       courseTitle: row.courseTitle,
       issuer: this.settings.issuer,
       completedAt: row.completedAt.toISOString(),
       issuedAt: row.issuedAt.toISOString(),
+      expiresAt: row.expiresAt?.toISOString() ?? null,
       revokedAt: row.revokedAt?.toISOString() ?? null,
     };
   }
@@ -295,6 +337,7 @@ export class CertificateIssuer {
       scorePercent: row.scorePercent ?? null,
       completedAt: row.completedAt,
       issuedAt: row.issuedAt,
+      expiresAt: row.expiresAt,
       serial: row.serial,
       issuer: this.settings.issuer,
       verifyUrl: this.settings.verifyBaseUrl
@@ -353,6 +396,8 @@ export class CertificateIssuer {
     if (existing) return { certificate: serializeCertificate(existing), created: false };
 
     const now = new Date();
+    const completedAt = attempt.finishedAt ?? attempt.lastCommitAt ?? now;
+    const validityDays = this.settings.validityDays ?? 0;
     const data = {
       tenantId,
       attemptId: attempt.id,
@@ -361,8 +406,9 @@ export class CertificateIssuer {
       learnerName: attempt.learner?.name?.trim() || attempt.learner?.externalId || 'Learner',
       courseTitle: attempt.course?.title ?? 'Course',
       scorePercent: scorePercent(attempt),
-      completedAt: attempt.finishedAt ?? attempt.lastCommitAt ?? now,
+      completedAt,
       issuedAt: now,
+      expiresAt: validityDays > 0 ? new Date(completedAt.getTime() + validityDays * DAY_MS) : null,
     };
 
     // A serial collision (60 bits) or a concurrent issue for the same attempt
@@ -400,6 +446,7 @@ function eventData(view: CertificateView): Record<string, unknown> {
     scorePercent: view.scorePercent,
     completedAt: view.completedAt,
     issuedAt: view.issuedAt,
+    expiresAt: view.expiresAt,
     revokedAt: view.revokedAt,
     revokedReason: view.revokedReason,
   };

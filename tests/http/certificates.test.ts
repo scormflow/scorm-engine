@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
 import { buildApp } from '../../src/http/app.js';
-import { CertificateIssuer } from '../../src/certificates/index.js';
+import { CertificateIssuer, formatCertificateDate } from '../../src/certificates/index.js';
 import type { WebhookDispatcher } from '../../src/webhooks/index.js';
 import { createTestEnv } from '../helpers/test-env.js';
 import { MemoryStorage } from '../helpers/memory-storage.js';
@@ -169,6 +169,67 @@ describe('certificates', () => {
     expect(verify.json()).toMatchObject({ valid: false, status: 'revoked', issuer: 'ScormFlow Test Academy' });
     const stamped = await app.inject({ method: 'GET', url: `/api/v1/certificates/${id}/pdf`, headers: apiKey });
     expect(stamped.rawPayload.toString('latin1')).toContain('(REVOKED)');
+  });
+
+  it('expires certificates CERTIFICATE_VALIDITY_DAYS after completion', async () => {
+    await app.close();
+    await start(createTestEnv({ CERTIFICATE_VALIDITY_DAYS: 365 }));
+    const completeAt = async (learnerId: string, finishedAt: Date) => {
+      const attemptId = await newAttempt(learnerId);
+      Object.assign(db.tables.attempts.find((a) => a.id === attemptId)!, {
+        status: 'COMPLETED',
+        completionStatus: 'COMPLETED',
+        successStatus: 'PASSED',
+        finishedAt,
+      });
+      const res = await app.inject({ method: 'POST', url: `/api/v1/attempts/${attemptId}/certificate`, headers: apiKey });
+      return res.json();
+    };
+    const day = 24 * 60 * 60 * 1000;
+    const lapsed = await completeAt('learner-1', new Date(Date.now() - 400 * day));
+    const soon = await completeAt('learner-2', new Date(Date.now() - 355 * day));
+    const freshCompletedAt = new Date(Date.now() - 10 * day);
+    const fresh = await completeAt('learner-3', freshCompletedAt);
+
+    const freshExpiresAt = new Date(freshCompletedAt.getTime() + 365 * day);
+    expect(fresh).toMatchObject({ status: 'valid', expiresAt: freshExpiresAt.toISOString() });
+    expect(lapsed.status).toBe('expired');
+    expect(issuedEvents()[0]!.data.expiresAt).toBe(lapsed.expiresAt);
+
+    const list = async (query: string) => {
+      const res = await app.inject({ method: 'GET', url: `/api/v1/certificates?${query}`, headers: apiKey });
+      return res.statusCode === 200 ? res.json().data.map((c: any) => c.id) : res.statusCode;
+    };
+    expect(await list('status=expired')).toEqual([lapsed.id]);
+    expect(await list('status=valid')).not.toContain(lapsed.id);
+    expect(await list('status=valid')).toContain(soon.id);
+    expect(await list('expiringWithinDays=30')).toEqual([soon.id]);
+    expect(await list('status=valid&expiringWithinDays=30')).toEqual([soon.id]);
+    expect(await list('expiringWithinDays=0')).toBe(400);
+    expect(await list('expiringWithinDays=soon')).toBe(400);
+    expect(await list('status=revoked&expiringWithinDays=30')).toBe(400);
+
+    const verify = await app.inject({ method: 'GET', url: `/api/v1/certificates/verify/${lapsed.serial}` });
+    expect(verify.json()).toMatchObject({ valid: false, status: 'expired', expiresAt: lapsed.expiresAt, revokedAt: null });
+
+    // Revoking an expired certificate reports it as revoked, and it leaves the expired list.
+    await app.inject({ method: 'POST', url: `/api/v1/certificates/${lapsed.id}/revoke`, headers: apiKey });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/certificates/${lapsed.id}`, headers: apiKey })).json().status).toBe(
+      'revoked',
+    );
+    expect(await list('status=expired')).toEqual([]);
+
+    const pdf = await app.inject({ method: 'GET', url: `/api/v1/certificates/${fresh.id}/pdf`, headers: apiKey });
+    expect(pdf.rawPayload.toString('latin1')).toContain(`Valid until ${formatCertificateDate(freshExpiresAt)}`);
+  });
+
+  it('issues certificates that never expire by default', async () => {
+    const attemptId = await newAttempt();
+    await commit(attemptId, { 'cmi.completion_status': 'completed' }, true);
+    const res = await app.inject({ method: 'GET', url: `/api/v1/attempts/${attemptId}/certificate`, headers: apiKey });
+    expect(res.json()).toMatchObject({ status: 'valid', expiresAt: null });
+    const verify = await app.inject({ method: 'GET', url: `/api/v1/certificates/verify/${res.json().serial}` });
+    expect(verify.json()).toMatchObject({ valid: true, expiresAt: null });
   });
 
   it('guards access', async () => {
