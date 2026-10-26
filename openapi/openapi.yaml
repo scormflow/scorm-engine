@@ -129,7 +129,10 @@ tags:
       and not failed, announced as `certificate.issued`. Learner name, course
       title and score are snapshotted at issue time; the PDF is rendered on
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
-      anyone can check at `GET /certificates/verify/{serial}`.
+      anyone can check at `GET /certificates/verify/{serial}`. With
+      `CERTIFICATE_VALIDITY_DAYS` set, new certificates expire that many days
+      after completion and then report `status: expired`; revocation takes
+      precedence over expiry.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -2141,7 +2144,11 @@ paths:
           schema: { type: string }
         - name: status
           in: query
-          schema: { type: string, enum: [valid, revoked] }
+          schema: { type: string, enum: [valid, revoked, expired] }
+        - name: expiringWithinDays
+          in: query
+          description: Only valid certificates that expire within this many days. Combines with `status=valid` only.
+          schema: { type: integer, minimum: 1, maximum: 3650 }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
@@ -3664,6 +3671,7 @@ components:
         - scorePercent
         - completedAt
         - issuedAt
+        - expiresAt
         - revokedAt
         - revokedReason
         - pdfUrl
@@ -3673,7 +3681,7 @@ components:
           type: string
           description: Public verification code printed on the PDF.
           example: 7KQ2-M9XD-4TPA
-        status: { type: string, enum: [valid, revoked] }
+        status: { type: string, enum: [valid, revoked, expired] }
         attemptId: { type: string }
         courseId: { type: string }
         learnerId:
@@ -3692,6 +3700,10 @@ components:
           description: Scaled score × 100, else raw within min/max (0–100 by default).
         completedAt: { type: string, format: date-time }
         issuedAt: { type: string, format: date-time }
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Null when the certificate never expires.
         revokedAt: { type: [string, 'null'], format: date-time }
         revokedReason: { type: [string, 'null'] }
         pdfUrl:
@@ -3700,11 +3712,13 @@ components:
 
     CertificateVerification:
       type: object
-      required: [valid, serial, status, learnerName, courseTitle, issuer, completedAt, issuedAt, revokedAt]
+      required: [valid, serial, status, learnerName, courseTitle, issuer, completedAt, issuedAt, expiresAt, revokedAt]
       properties:
-        valid: { type: boolean }
+        valid:
+          type: boolean
+          description: True only while the certificate is neither revoked nor expired.
         serial: { type: string }
-        status: { type: string, enum: [valid, revoked] }
+        status: { type: string, enum: [valid, revoked, expired] }
         learnerName: { type: string }
         courseTitle: { type: string }
         issuer:
@@ -3712,6 +3726,7 @@ components:
           description: The issuing organization (`CERTIFICATE_ISSUER`).
         completedAt: { type: string, format: date-time }
         issuedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
         revokedAt: { type: [string, 'null'], format: date-time }
 
     # ── Replay ───────────────────────────────────────────────────────────

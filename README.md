@@ -132,7 +132,7 @@ GET    /api/v1/events/stream                  Live engine events over SSE (`?typ
 GET    /api/v1/plugins                        Installed plugins
 GET    /api/v1/plugins/analytics/activity     Live per-minute event counts (analytics plugin)
 
-GET    /api/v1/certificates                   List certificates (filter by learner / course / status)
+GET    /api/v1/certificates                   List certificates (filter by learner / course / status / expiringWithinDays)
 GET    /api/v1/certificates/:id               One certificate
 GET    /api/v1/certificates/:id/pdf           The certificate PDF (`?download=1` to save)
 POST   /api/v1/certificates/:id/revoke        Revoke (verification then reports it invalid)
@@ -389,6 +389,14 @@ your own verification page to have its link (`<base>/<serial>`) printed too.
 A learner-facing page can fetch `/attempts/:id/certificate[/pdf]` with the
 attempt's player token. Turn the feature off with `CERTIFICATES_ENABLED=false`.
 
+For training that has to be renewed, set `CERTIFICATE_VALIDITY_DAYS`: each new
+certificate gets an `expiresAt` that many days after completion, printed on the
+PDF as "Valid until …". Past that date it reports `status: expired` and
+verification returns `valid: false`; a revoked certificate stays `revoked`.
+The date is fixed at issue time, so changing the setting only affects
+certificates issued afterwards. `GET /certificates?status=expired` lists lapsed
+ones and `?expiringWithinDays=30` the valid ones due for renewal.
+
 ### AI analytics (bring your own AI)
 
 Set `AI_MASTER_KEY` and each tenant can plug in its own model — OpenAI,
@@ -542,6 +550,7 @@ Database: PostgreSQL (production) or SQLite (dev). ORM: Prisma. Schema in [`pris
 | `CERTIFICATE_ISSUER` | Organization printed as the issuer (default `ScormFlow`) |
 | `CERTIFICATE_VERIFY_BASE_URL` | Public verification page; `<base>/<serial>` is printed on each certificate |
 | `CERTIFICATE_ACCENT_COLOR` | `#rrggbb` for the certificate frame and heading (default `#1f4e79`) |
+| `CERTIFICATE_VALIDITY_DAYS` | Days a new certificate stays valid after completion (default 0 = never expires) |
 | `AI_MASTER_KEY` | 32-byte key (hex or base64) that encrypts tenants' AI provider keys; unset turns `/ai` off |
 | `AI_ALLOW_PRIVATE_URLS` | Allow AI provider URLs on localhost / private networks, e.g. Ollama (default false) |
 | `AI_TIMEOUT_MS` | Per-call timeout for AI providers (default 60000) |
@@ -612,7 +621,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Session replay (event timeline from commits + opt-in capture, course heatmaps, engagement scoring)
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
-- [ ] Compliance dashboards (audit log, attestation, certification expiry)
+- [x] Certification expiry (`CERTIFICATE_VALIDITY_DAYS`, `expired` status, expiring-soon filter)
+- [ ] Compliance dashboards (audit log, attestation)
 - [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet)
 
 ---
