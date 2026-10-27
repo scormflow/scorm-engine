@@ -152,6 +152,16 @@ tags:
       call is logged (prompt SHA-256, provider, model, tokens, cost); each
       config can carry a monthly token cap with an alert threshold
       (`ai.budget.alert`) and a kill-switch (`enabled`).
+  - name: Audit
+    description: |
+      Compliance audit log. Every administrative request made with an API key
+      — course upload, deletion, release and rollback; cmi5 course import,
+      deletion and AU waivers; certificate issue and revocation; webhook and
+      AI provider changes — is recorded once the response has gone out,
+      refusals included (`outcome: failure`). Reads are not recorded. Host
+      applications acting for one of their users can name them in an
+      `X-Audit-Actor` header (at most 200 characters are kept). Entries are
+      append-only.
   - name: Auth
     description: Token issuance for player sessions.
   - name: System
@@ -2568,6 +2578,79 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /audit-log:
+    get:
+      tags: [Audit]
+      summary: The tenant's audit log, newest first
+      parameters:
+        - name: action
+          in: query
+          schema: { $ref: '#/components/schemas/AuditAction' }
+        - name: resourceId
+          in: query
+          description: Entries about this resource (the id in the request path, or the created resource's id).
+          schema: { type: string }
+        - name: apiKeyId
+          in: query
+          schema: { type: string }
+        - name: actor
+          in: query
+          description: Exact `X-Audit-Actor` value.
+          schema: { type: string }
+        - name: outcome
+          in: query
+          schema: { type: string, enum: [success, failure] }
+        - name: since
+          in: query
+          description: Only entries at or after this instant.
+          schema: { type: string, format: date-time }
+        - name: before
+          in: query
+          description: Only entries before this instant; pass the previous page's `nextCursor` to page.
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 50 }
+        - name: format
+          in: query
+          description: '`csv` to download the page as CSV (next cursor in `X-Next-Cursor`).'
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        '200':
+          description: Audit entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /audit-log/actions:
+    get:
+      tags: [Audit]
+      summary: The actions the audit log records
+      responses:
+        '200':
+          description: Actions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditAction' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
 components:
   # ───────────────────────────────────────────────────────────────────────
   # Security
@@ -4567,4 +4650,60 @@ components:
         redactions: { type: integer }
         latencyMs: { type: integer }
         error: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+
+    AuditAction:
+      type: string
+      enum:
+        - course.create
+        - course.delete
+        - course.version.publish
+        - course.version.update
+        - course.rollback
+        - cmi5.course.create
+        - cmi5.course.delete
+        - cmi5.registration.waive
+        - certificate.issue
+        - certificate.revoke
+        - webhook.create
+        - webhook.update
+        - webhook.delete
+        - webhook.secret.rotate
+        - webhook.test
+        - webhook.delivery.retry
+        - ai.provider.update
+        - ai.provider.delete
+
+    AuditEntry:
+      type: object
+      required:
+        - id
+        - action
+        - outcome
+        - statusCode
+        - resourceId
+        - apiKeyId
+        - actor
+        - method
+        - path
+        - ip
+        - requestId
+        - createdAt
+      properties:
+        id: { type: string }
+        action: { $ref: '#/components/schemas/AuditAction' }
+        outcome:
+          type: string
+          enum: [success, failure]
+          description: '`failure` when the engine answered 4xx or 5xx.'
+        statusCode: { type: integer }
+        resourceId:
+          type: [string, 'null']
+          description: The id in the request path, or the created resource's id.
+        apiKeyId: { type: string, description: The API key that made the request. }
+        actor: { type: [string, 'null'], description: The `X-Audit-Actor` header, if sent. }
+        method: { type: string }
+        path: { type: string, description: Request path without the query string. }
+        ip: { type: [string, 'null'] }
+        requestId: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }

@@ -148,6 +148,9 @@ POST   /api/v1/ai/providers/test              Check a provider + key without sto
 POST   /api/v1/ai/insights                    Insights / summary / recommendations (course or tenant)
 GET    /api/v1/ai/usage                       This month's tokens, cost and cap status per config
 GET    /api/v1/ai/calls                       AI call audit log (`?format=csv` to export)
+
+GET    /api/v1/audit-log                      Administrative changes (`?action&resourceId&actor&outcome&since`, `?format=csv`)
+GET    /api/v1/audit-log/actions              The actions it records
 ```
 
 Auth: `X-API-Key: <api-key>` for tenant calls (the LRS included); a short-lived,
@@ -389,6 +392,24 @@ your own verification page to have its link (`<base>/<serial>`) printed too.
 A learner-facing page can fetch `/attempts/:id/certificate[/pdf]` with the
 attempt's player token. Turn the feature off with `CERTIFICATES_ENABLED=false`.
 
+### Audit log
+
+Every administrative request made with an API key is written to the tenant's
+audit log once the response has gone out: course uploads, deletions, releases,
+release-note edits and rollbacks; cmi5 imports, deletions and AU waivers;
+certificate issue and revocation; webhook and AI provider changes. Refusals
+are kept too (`outcome: "failure"` with the status code), so a 404'd delete
+shows up next to the ones that worked. Reads and learner traffic are not
+recorded. Each entry names the API key, the resource, the path, the client IP
+and the request id.
+
+An API key usually belongs to a host application rather than a person, so the
+host can pass `X-Audit-Actor: <who>` (e.g. its own user id or email) and the
+engine stores it with the entry. `GET /audit-log` filters by action, resource,
+key, actor, outcome and time range and exports CSV with `?format=csv`. Entries
+are never edited; they are removed only with their tenant. A failed audit
+write is logged and does not change the response.
+
 ### AI analytics (bring your own AI)
 
 Set `AI_MASTER_KEY` and each tenant can plug in its own model — OpenAI,
@@ -612,7 +633,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Session replay (event timeline from commits + opt-in capture, course heatmaps, engagement scoring)
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
-- [ ] Compliance dashboards (audit log, attestation, certification expiry)
+- [x] Compliance audit log (`GET /audit-log`, CSV export, `X-Audit-Actor`)
+- [ ] Compliance dashboards (attestation, certification expiry)
 - [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet)
 
 ---
