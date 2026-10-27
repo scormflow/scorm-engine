@@ -30,6 +30,9 @@ import { createEventBus, type EventBus } from '../events/index.js';
 import { eventRoutes } from './routes/events.js';
 import { installPlugins, pluginsFromEnv, type ScormflowPlugin } from '../plugins/index.js';
 import { TenantRateLimiter, tenantRateLimit } from './rate-limit.js';
+import { AuditLog } from '../audit/index.js';
+import { auditTrail } from './audit.js';
+import { auditRoutes } from './routes/audit.js';
 import { registerHealthRoutes } from './health.js';
 import { ENGINE_VERSION } from '../version.js';
 
@@ -119,6 +122,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       deps.rateLimiter ??
       new TenantRateLimiter({ max: env.RATE_LIMIT_MAX, windowSeconds: env.RATE_LIMIT_WINDOW_SECONDS }),
   });
+  const auditLog = new AuditLog(prisma);
+  await app.register(auditTrail, { auditLog });
 
   const certificates = env.CERTIFICATES_ENABLED
     ? new CertificateIssuer(
@@ -182,6 +187,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(eventRoutes({ bus: events, heartbeatSeconds: env.EVENT_STREAM_HEARTBEAT_SECONDS }), {
         prefix: '/events',
       });
+      await api.register(auditRoutes({ auditLog }), { prefix: '/audit-log' });
       await api.register(plugins.routes, { prefix: '/plugins' });
     },
     { prefix: '/api/v1' },

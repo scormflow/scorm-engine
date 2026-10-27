@@ -46,7 +46,7 @@ export function webhookRoutes(deps: WebhookRouteDeps): FastifyPluginAsync {
 
     app.get('/event-types', auth, async () => ({ data: [...WEBHOOK_EVENT_TYPES], wildcard: ALL_EVENTS }));
 
-    app.post<{ Body: EndpointInput }>('/', auth, async (req, reply) => {
+    app.post<{ Body: EndpointInput }>('/', { ...auth, config: { audit: 'webhook.create' } }, async (req, reply) => {
       reply.code(201);
       return createEndpoint(req.tenantId, req.body ?? {}, policy, prisma);
     });
@@ -57,22 +57,26 @@ export function webhookRoutes(deps: WebhookRouteDeps): FastifyPluginAsync {
       serializeEndpoint(await getEndpoint(req.tenantId, req.params.id, prisma)),
     );
 
-    app.patch<{ Params: { id: string }; Body: EndpointInput }>('/:id', auth, async (req) =>
-      updateEndpoint(req.tenantId, req.params.id, req.body ?? {}, policy, prisma),
+    app.patch<{ Params: { id: string }; Body: EndpointInput }>(
+      '/:id',
+      { ...auth, config: { audit: 'webhook.update' } },
+      async (req) => updateEndpoint(req.tenantId, req.params.id, req.body ?? {}, policy, prisma),
     );
 
-    app.delete<{ Params: { id: string } }>('/:id', auth, async (req, reply) => {
+    app.delete<{ Params: { id: string } }>('/:id', { ...auth, config: { audit: 'webhook.delete' } }, async (req, reply) => {
       await deleteEndpoint(req.tenantId, req.params.id, prisma);
       return reply.code(204).send();
     });
 
-    app.post<{ Params: { id: string } }>('/:id/rotate-secret', auth, async (req) =>
-      rotateSecret(req.tenantId, req.params.id, prisma),
+    app.post<{ Params: { id: string } }>(
+      '/:id/rotate-secret',
+      { ...auth, config: { audit: 'webhook.secret.rotate' } },
+      async (req) => rotateSecret(req.tenantId, req.params.id, prisma),
     );
 
     // Sends a `webhook.test` event to this endpoint only — even if it is
     // disabled or not subscribed — and answers with the attempt's outcome.
-    app.post<{ Params: { id: string } }>('/:id/test', auth, async (req) => {
+    app.post<{ Params: { id: string } }>('/:id/test', { ...auth, config: { audit: 'webhook.test' } }, async (req) => {
       const endpoint = await getEndpoint(req.tenantId, req.params.id, prisma);
       const [deliveryId] = await dispatcher.publish(
         req.tenantId,
@@ -104,10 +108,14 @@ export function webhookRoutes(deps: WebhookRouteDeps): FastifyPluginAsync {
       serializeDelivery(await getDelivery(req.tenantId, req.params.deliveryId, prisma)),
     );
 
-    app.post<{ Params: { deliveryId: string } }>('/deliveries/:deliveryId/retry', auth, async (req) => {
-      const delivery = await getDelivery(req.tenantId, req.params.deliveryId, prisma);
-      await dispatcher.redeliver(delivery.id);
-      return serializeDelivery(await getDelivery(req.tenantId, delivery.id, prisma));
-    });
+    app.post<{ Params: { deliveryId: string } }>(
+      '/deliveries/:deliveryId/retry',
+      { ...auth, config: { audit: 'webhook.delivery.retry' } },
+      async (req) => {
+        const delivery = await getDelivery(req.tenantId, req.params.deliveryId, prisma);
+        await dispatcher.redeliver(delivery.id);
+        return serializeDelivery(await getDelivery(req.tenantId, delivery.id, prisma));
+      },
+    );
   };
 }

@@ -35,7 +35,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
       return reply.send(err);
     });
 
-    app.post('/', { preHandler: app.requireApiKey }, async (req, reply) => {
+    app.post('/', { preHandler: app.requireApiKey, config: { audit: 'course.create' } }, async (req, reply) => {
       const file = await readUploadedFile(req);
       const buffer = await file.toBuffer();
       const title = readField(file, 'title');
@@ -113,7 +113,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
 
     app.delete<{ Params: { id: string } }>(
       '/:id',
-      { preHandler: app.requireApiKey },
+      { preHandler: app.requireApiKey, config: { audit: 'course.delete' } },
       async (req, reply) => {
         const course = await prisma.course.findFirst({
           where: { id: req.params.id, tenantId: req.tenantId },
@@ -144,30 +144,34 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
       versions.list(req.tenantId, req.params.id),
     );
 
-    app.post<{ Params: { id: string } }>('/:id/versions', { preHandler: app.requireApiKey }, async (req, reply) => {
-      const file = await readUploadedFile(req);
-      const buffer = await file.toBuffer();
-      const bump = readField(file, 'bump');
-      if (bump !== undefined && bump !== 'major' && bump !== 'minor') {
-        return reply.code(400).send({ code: 'invalid_request', message: 'bump must be "major" or "minor"' });
-      }
-      const activate = readField(file, 'activate');
-      const version = await versions.publish(
-        {
-          tenantId: req.tenantId,
-          courseId: req.params.id,
-          buffer,
-          label: readField(file, 'label'),
-          bump,
-          releaseNotes: readField(file, 'releaseNotes'),
-          titleOverride: readField(file, 'title'),
-          activate: activate === undefined ? undefined : activate !== 'false' && activate !== '0',
-        },
-        serializeManifest,
-      );
-      reply.code(201);
-      return version;
-    });
+    app.post<{ Params: { id: string } }>(
+      '/:id/versions',
+      { preHandler: app.requireApiKey, config: { audit: 'course.version.publish' } },
+      async (req, reply) => {
+        const file = await readUploadedFile(req);
+        const buffer = await file.toBuffer();
+        const bump = readField(file, 'bump');
+        if (bump !== undefined && bump !== 'major' && bump !== 'minor') {
+          return reply.code(400).send({ code: 'invalid_request', message: 'bump must be "major" or "minor"' });
+        }
+        const activate = readField(file, 'activate');
+        const version = await versions.publish(
+          {
+            tenantId: req.tenantId,
+            courseId: req.params.id,
+            buffer,
+            label: readField(file, 'label'),
+            bump,
+            releaseNotes: readField(file, 'releaseNotes'),
+            titleOverride: readField(file, 'title'),
+            activate: activate === undefined ? undefined : activate !== 'false' && activate !== '0',
+          },
+          serializeManifest,
+        );
+        reply.code(201);
+        return version;
+      },
+    );
 
     app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>(
       '/:id/versions/diff',
@@ -187,7 +191,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
 
     app.patch<{ Params: { id: string; number: string }; Body: { releaseNotes?: unknown } }>(
       '/:id/versions/:number',
-      { preHandler: app.requireApiKey },
+      { preHandler: app.requireApiKey, config: { audit: 'course.version.update' } },
       async (req, reply) => {
         const notes = req.body?.releaseNotes;
         if (notes !== null && typeof notes !== 'string') {
@@ -199,7 +203,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
 
     app.post<{ Params: { id: string }; Body: { version?: unknown } }>(
       '/:id/rollback',
-      { preHandler: app.requireApiKey },
+      { preHandler: app.requireApiKey, config: { audit: 'course.rollback' } },
       async (req, reply) => {
         const target = req.body?.version;
         if (typeof target !== 'number' || !Number.isInteger(target)) {

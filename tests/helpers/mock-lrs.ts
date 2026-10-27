@@ -21,6 +21,7 @@ export interface MockLrs {
   profiles: ProfileRow[];
   cmi5: Cmi5Tables;
   webhooks: WebhookTables;
+  audit: Array<Record<string, any>>;
 }
 
 export interface WebhookTables {
@@ -169,6 +170,7 @@ export function createMockLrs(options: MockLrsOptions = {}): MockLrs {
 
   const cmi5: Cmi5Tables = { courses: [], aus: [], registrations: [], sessions: [] };
   const webhooks: WebhookTables = { endpoints: [], deliveries: [] };
+  const audit: Array<Record<string, any>> = [];
 
   const prisma = {
     apiKey: {
@@ -198,10 +200,11 @@ export function createMockLrs(options: MockLrsOptions = {}): MockLrs {
       lastResponse: null,
       deliveredAt: null,
     })),
+    auditLogEntry: table(audit, 'aud', () => ({})),
     $transaction: async (fn: any) => fn(prisma),
   } as unknown as PrismaClient;
 
-  return { prisma, tenantId, apiKey, statements, states, profiles, cmi5, webhooks };
+  return { prisma, tenantId, apiKey, statements, states, profiles, cmi5, webhooks, audit };
 }
 
 export interface Cmi5Tables {

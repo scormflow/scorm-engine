@@ -46,6 +46,9 @@ export type {
 export { generateApiKey, hashApiKey } from './auth/api-key.js';
 export { TenantRateLimiter } from './http/rate-limit.js';
 export type { RateLimitDecision, TenantRateLimiterOptions } from './http/rate-limit.js';
+export { AUDIT_ACTIONS, AuditLog, AuditLogError, isAuditAction } from './audit/index.js';
+export type { AuditAction, AuditEntryInput, AuditEntryView, AuditListInput } from './audit/index.js';
+export { AUDIT_ACTOR_HEADER } from './http/audit.js';
 export {
   applyAuStatements,
   Cmi5Error,

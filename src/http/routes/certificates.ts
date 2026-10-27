@@ -66,7 +66,7 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
 
     app.post<{ Params: { id: string }; Body: { reason?: string } }>(
       '/certificates/:id/revoke',
-      auth,
+      { ...auth, config: { audit: 'certificate.revoke' } },
       async (req, reply) => {
         const reason = req.body?.reason;
         if (reason !== undefined && (typeof reason !== 'string' || reason.length > 500)) {
@@ -89,11 +89,15 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
         sendPdf(reply, await certificates.renderPdf(req.tenantId, { attemptId: req.params.id }), req.query),
     );
 
-    app.post<{ Params: { id: string } }>('/attempts/:id/certificate', auth, async (req, reply) => {
-      const { certificate, created } = await certificates.issueForAttempt(req.tenantId, req.params.id);
-      reply.code(created ? 201 : 200);
-      return certificate;
-    });
+    app.post<{ Params: { id: string } }>(
+      '/attempts/:id/certificate',
+      { ...auth, config: { audit: 'certificate.issue' } },
+      async (req, reply) => {
+        const { certificate, created } = await certificates.issueForAttempt(req.tenantId, req.params.id);
+        reply.code(created ? 201 : 200);
+        return certificate;
+      },
+    );
   };
 }
 

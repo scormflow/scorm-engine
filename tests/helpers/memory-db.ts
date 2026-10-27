@@ -25,6 +25,7 @@ export interface MemoryDb {
     aiConfigs: Row[];
     aiCalls: Row[];
     replayEvents: Row[];
+    auditLogEntries: Row[];
   };
 }
 
@@ -49,6 +50,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     aiConfigs: [],
     aiCalls: [],
     replayEvents: [],
+    auditLogEntries: [],
   };
 
   // Relations each model can expand through select/include.
@@ -269,6 +271,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       data: {},
       createdAt: now(),
     })),
+    auditLogEntry: table('auditLogEntry', tables.auditLogEntries, () => ({ id: randomUUID(), createdAt: now() })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);
 

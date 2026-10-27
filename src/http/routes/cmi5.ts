@@ -83,7 +83,7 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
 
     // --- Courses ----------------------------------------------------------
 
-    app.post('/courses', auth, async (req, reply) => {
+    app.post('/courses', { ...auth, config: { audit: 'cmi5.course.create' } }, async (req, reply) => {
       const { buffer, title } = await readUpload(req);
       const id = await importCmi5Course({ tenantId: req.tenantId, buffer, titleOverride: title }, { prisma, storage });
       reply.code(201);
@@ -120,16 +120,20 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
       serializeCourse(await loadCourse(req.tenantId, req.params.id)),
     );
 
-    app.delete<{ Params: { id: string } }>('/courses/:id', auth, async (req, reply) => {
-      const { course } = await loadCourse(req.tenantId, req.params.id);
-      await prisma.cmi5Course.delete({ where: { id: course.id } });
-      if (course.storageKey) {
-        await storage.delete(course.storageKey).catch((err: unknown) => {
-          req.log.warn({ err, storageKey: course.storageKey }, 'storage cleanup failed');
-        });
-      }
-      return reply.code(204).send();
-    });
+    app.delete<{ Params: { id: string } }>(
+      '/courses/:id',
+      { ...auth, config: { audit: 'cmi5.course.delete' } },
+      async (req, reply) => {
+        const { course } = await loadCourse(req.tenantId, req.params.id);
+        await prisma.cmi5Course.delete({ where: { id: course.id } });
+        if (course.storageKey) {
+          await storage.delete(course.storageKey).catch((err: unknown) => {
+            req.log.warn({ err, storageKey: course.storageKey }, 'storage cleanup failed');
+          });
+        }
+        return reply.code(204).send();
+      },
+    );
 
     // --- Registrations ----------------------------------------------------
 
@@ -217,7 +221,7 @@ export function cmi5Routes(deps: Cmi5RouteDeps): FastifyPluginAsync {
 
     app.post<{ Params: { id: string }; Body: WaiveBody }>(
       '/registrations/:id/waive',
-      auth,
+      { ...auth, config: { audit: 'cmi5.registration.waive' } },
       async (req) => {
         const body = req.body ?? {};
         if (!body.auId || !body.reason) {

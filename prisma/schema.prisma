@@ -30,6 +30,7 @@ model Tenant {
   aiConfigs         AiProviderConfig[]
   aiCalls           AiCallLog[]
   replayEvents      ReplayEvent[]
+  auditLog          AuditLogEntry[]
 }
 
 model ApiKey {
@@ -703,4 +704,36 @@ model AiCallLog {
 
   @@index([tenantId, createdAt])
   @@index([configId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Compliance audit log
+// ---------------------------------------------------------------------------
+
+/// One administrative request made with an API key: who did what to which
+/// resource, and whether it succeeded. Append-only; rows go only with their tenant.
+model AuditLogEntry {
+  id         String   @id @default(cuid())
+  tenantId   String
+  /// Not a relation, so the trail outlives the key.
+  apiKeyId   String
+  /// The person behind the key, as the host application names them (`X-Audit-Actor`).
+  actor      String?
+  /// course.delete | course.version.publish | webhook.secret.rotate | …
+  action     String
+  /// The id in the request path, or the created resource's id.
+  resourceId String?
+  method     String
+  /// Request path without the query string.
+  path       String
+  statusCode Int
+  ip         String?
+  requestId  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, action, createdAt])
+  @@index([tenantId, resourceId])
 }

@@ -109,6 +109,21 @@ describe('webhook endpoint management', () => {
     lrs.webhooks.endpoints[0]!.tenantId = 'someone_else';
     expect((await app.inject({ method: 'GET', url: `${BASE}/${hook.id}`, headers: key() })).statusCode).toBe(404);
   });
+
+  it('records endpoint changes in the audit log', async () => {
+    const hook = await createHook();
+    await app.inject({ method: 'POST', url: `${BASE}/${hook.id}/rotate-secret`, headers: key() });
+    await app.inject({ method: 'GET', url: `${BASE}/${hook.id}`, headers: key() });
+    await app.inject({ method: 'DELETE', url: `${BASE}/${hook.id}`, headers: { ...key(), 'x-audit-actor': 'ops' } });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(lrs.audit.map((e) => [e.action, e.resourceId, e.statusCode, e.actor])).toEqual([
+      ['webhook.create', hook.id, 201, null],
+      ['webhook.secret.rotate', hook.id, 200, null],
+      ['webhook.delete', hook.id, 204, 'ops'],
+    ]);
+    expect(lrs.audit[0]).toMatchObject({ tenantId: lrs.tenantId, apiKeyId: 'k1' });
+  });
 });
 
 describe('webhook test events and the delivery log', () => {

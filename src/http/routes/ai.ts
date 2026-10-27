@@ -69,18 +69,26 @@ export function aiRoutes(deps: AiRouteDeps): FastifyPluginAsync {
       return ai.getConfig(req.tenantId, req.params.feature);
     });
 
-    app.put<{ Params: { feature: string }; Body: AiConfigInput }>('/providers/:feature', auth, async (req, reply) => {
-      if (!isAiFeature(req.params.feature)) return reply.code(400).send(badFeature);
-      const { config, created } = await ai.putConfig(req.tenantId, req.params.feature, req.body ?? {});
-      reply.code(created ? 201 : 200);
-      return config;
-    });
+    app.put<{ Params: { feature: string }; Body: AiConfigInput }>(
+      '/providers/:feature',
+      { ...auth, config: { audit: 'ai.provider.update' } },
+      async (req, reply) => {
+        if (!isAiFeature(req.params.feature)) return reply.code(400).send(badFeature);
+        const { config, created } = await ai.putConfig(req.tenantId, req.params.feature, req.body ?? {});
+        reply.code(created ? 201 : 200);
+        return config;
+      },
+    );
 
-    app.delete<{ Params: { feature: string } }>('/providers/:feature', auth, async (req, reply) => {
-      if (!isAiFeature(req.params.feature)) return reply.code(400).send(badFeature);
-      await ai.deleteConfig(req.tenantId, req.params.feature);
-      return reply.code(204).send();
-    });
+    app.delete<{ Params: { feature: string } }>(
+      '/providers/:feature',
+      { ...auth, config: { audit: 'ai.provider.delete' } },
+      async (req, reply) => {
+        if (!isAiFeature(req.params.feature)) return reply.code(400).send(badFeature);
+        await ai.deleteConfig(req.tenantId, req.params.feature);
+        return reply.code(204).send();
+      },
+    );
 
     app.post<{ Body: { kind?: unknown; courseId?: unknown; question?: unknown } }>(
       '/insights',
@@ -134,7 +142,7 @@ export function aiRoutes(deps: AiRouteDeps): FastifyPluginAsync {
   };
 }
 
-function csvCell(value: unknown): string {
+export function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
   let s = String(value);
   // Keep spreadsheet apps from evaluating a cell as a formula.
