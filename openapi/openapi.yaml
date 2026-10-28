@@ -130,6 +130,14 @@ tags:
       title and score are snapshotted at issue time; the PDF is rendered on
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
       anyone can check at `GET /certificates/verify/{serial}`.
+  - name: Attestations
+    description: |
+      Signed learner acknowledgements. Once an attempt is completed and not
+      failed, the learner can sign a statement your application shows them
+      ("I have read and understood…") by typing their name, from the player
+      with the attempt token. The exact text, signature, IP and user agent
+      are kept; an attempt is attested once and the record is never edited,
+      only revoked. Emits `attestation.recorded` and `attestation.revoked`.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -2319,6 +2327,144 @@ paths:
         '200': { $ref: '#/components/responses/CertificatePdf' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /attestations:
+    get:
+      tags: [Attestations]
+      summary: List attestations, newest first
+      parameters:
+        - name: learnerId
+          in: query
+          description: The learner's id in your system.
+          schema: { type: string }
+        - name: courseId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [valid, revoked] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: before
+          in: query
+          description: The previous page's `nextCursor`.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Attestations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Attestation' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /attestations/{attestationId}:
+    parameters:
+      - name: attestationId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Attestations]
+      summary: Get one attestation
+      responses:
+        '200':
+          description: Attestation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attestation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /attestations/{attestationId}/revoke:
+    parameters:
+      - name: attestationId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Attestations]
+      summary: Revoke an attestation
+      description: |
+        Revoking an already-revoked attestation keeps the original revocation.
+        Recorded in the audit log as `attestation.revoke`. Emits `attestation.revoked`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: The revoked attestation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attestation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /attempts/{attemptId}/attestation:
+    parameters:
+      - $ref: '#/components/parameters/AttemptId'
+    get:
+      tags: [Attestations]
+      summary: The attempt's attestation
+      security:
+        - ApiKeyAuth: []
+        - AttemptJWT: []
+      responses:
+        '200':
+          description: Attestation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attestation' }
+        '404':
+          description: The attempt has not been attested — `attestation_not_found`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    post:
+      tags: [Attestations]
+      summary: Sign the attempt's attestation
+      description: |
+        The learner signs with the attempt's player token; your backend can
+        sign on their behalf with the API key. Leading and trailing whitespace
+        is trimmed. Idempotent: an attempt that is already attested returns
+        the original with `200`, whatever this request's body says.
+      security:
+        - ApiKeyAuth: []
+        - AttemptJWT: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttestInput' }
+      responses:
+        '200':
+          description: The attempt was already attested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attestation' }
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attestation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The attempt is not completed, or failed — `attempt_not_eligible`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /attempts/{attemptId}/replay/events:
     parameters:
       - $ref: '#/components/parameters/AttemptId'
@@ -3797,6 +3943,57 @@ components:
         issuedAt: { type: string, format: date-time }
         revokedAt: { type: [string, 'null'], format: date-time }
 
+    # ── Attestations ─────────────────────────────────────────────────────
+    AttestInput:
+      type: object
+      required: [statement, signature]
+      properties:
+        statement:
+          type: string
+          minLength: 1
+          maxLength: 5000
+          description: The exact text shown to the learner.
+        signature:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The name the learner typed to sign.
+
+    Attestation:
+      type: object
+      required:
+        - id
+        - status
+        - attemptId
+        - courseId
+        - courseVersionId
+        - learnerId
+        - statement
+        - signature
+        - ip
+        - userAgent
+        - attestedAt
+        - revokedAt
+        - revokedReason
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [valid, revoked] }
+        attemptId: { type: string }
+        courseId: { type: string }
+        courseVersionId:
+          type: [string, 'null']
+          description: The release the learner took; null for attempts started before versioning.
+        learnerId:
+          type: [string, 'null']
+          description: The learner's id in your system.
+        statement: { type: string }
+        signature: { type: string }
+        ip: { type: [string, 'null'] }
+        userAgent: { type: [string, 'null'] }
+        attestedAt: { type: string, format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+        revokedReason: { type: [string, 'null'] }
+
     # ── Replay ───────────────────────────────────────────────────────────
     ReplayEvent:
       type: object
@@ -4035,6 +4232,8 @@ components:
         - objective.mastered
         - certificate.issued
         - certificate.revoked
+        - attestation.recorded
+        - attestation.revoked
         - cmi5.session.terminated
         - cmi5.session.abandoned
         - cmi5.au.waived
@@ -4665,6 +4864,7 @@ components:
         - cmi5.registration.waive
         - certificate.issue
         - certificate.revoke
+        - attestation.revoke
         - webhook.create
         - webhook.update
         - webhook.delete

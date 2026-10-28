@@ -141,6 +141,12 @@ GET    /api/v1/attempts/:id/certificate       The attempt's certificate (attempt
 GET    /api/v1/attempts/:id/certificate/pdf   Its PDF (attempt token via header or `?token=`)
 POST   /api/v1/attempts/:id/certificate       Issue now (idempotent; 409 if not eligible)
 
+GET    /api/v1/attestations                   List attestations (filter by learner / course / status)
+GET    /api/v1/attestations/:id               One attestation
+POST   /api/v1/attestations/:id/revoke        Revoke
+GET    /api/v1/attempts/:id/attestation       The attempt's attestation (attempt token OK)
+POST   /api/v1/attempts/:id/attestation       Sign { statement, signature } (attempt token OK; 409 if not eligible)
+
 GET    /api/v1/ai/providers                   AI provider configs (keys never returned)
 PUT    /api/v1/ai/providers/:feature          Set provider/model/key for default|insights|summary|recommendations
 DELETE /api/v1/ai/providers/:feature          Remove a config
@@ -283,7 +289,8 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 `course.passed`, `course.failed`, `score.updated` (SCORM attempts — each fires on
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
-`certificate.issued`, `certificate.revoked`; `course.version.published`,
+`certificate.issued`, `certificate.revoked`; `attestation.recorded`,
+`attestation.revoked`; `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -392,12 +399,25 @@ your own verification page to have its link (`<base>/<serial>`) printed too.
 A learner-facing page can fetch `/attempts/:id/certificate[/pdf]` with the
 attempt's player token. Turn the feature off with `CERTIFICATES_ENABLED=false`.
 
+### Attestations
+
+Some training ends with the learner confirming something in writing: "I have
+read and understood the Code of Conduct." Once an attempt qualifies for a
+certificate (completed and not failed), the player can `POST
+/attempts/:id/attestation` with the attempt token and `{ statement, signature }`
+— the text your application showed and the name the learner typed. The engine
+keeps both as sent (trimmed), with the course release, client IP, user agent
+and time, and emits `attestation.recorded`. An attempt is attested once;
+sending again returns the original. `GET /attestations` lists them for
+review, and `POST /attestations/:id/revoke` withdraws one (audited, emits
+`attestation.revoked`). Attestations work whether or not certificates are on.
+
 ### Audit log
 
 Every administrative request made with an API key is written to the tenant's
 audit log once the response has gone out: course uploads, deletions, releases,
 release-note edits and rollbacks; cmi5 imports, deletions and AU waivers;
-certificate issue and revocation; webhook and AI provider changes. Refusals
+certificate issue and revocation; attestation revocation; webhook and AI provider changes. Refusals
 are kept too (`outcome: "failure"` with the status code), so a 404'd delete
 shows up next to the ones that worked. Reads and learner traffic are not
 recorded. Each entry names the API key, the resource, the path, the client IP
@@ -634,7 +654,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
 - [x] Compliance audit log (`GET /audit-log`, CSV export, `X-Audit-Actor`)
-- [ ] Compliance dashboards (attestation, certification expiry)
+- [x] Learner attestations (signed statements per completed attempt, revocation, `attestation.*` events)
+- [ ] Compliance dashboards (certification expiry)
 - [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet)
 
 ---
