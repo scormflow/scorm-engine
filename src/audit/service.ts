@@ -12,6 +12,7 @@ export const AUDIT_ACTIONS = [
   'cmi5.registration.waive',
   'certificate.issue',
   'certificate.revoke',
+  'attestation.revoke',
   'webhook.create',
   'webhook.update',
   'webhook.delete',

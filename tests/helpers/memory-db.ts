@@ -22,6 +22,7 @@ export interface MemoryDb {
     interactions: Row[];
     commitLogs: Row[];
     certificates: Row[];
+    attestations: Row[];
     aiConfigs: Row[];
     aiCalls: Row[];
     replayEvents: Row[];
@@ -47,6 +48,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     interactions: [],
     commitLogs: [],
     certificates: [],
+    attestations: [],
     aiConfigs: [],
     aiCalls: [],
     replayEvents: [],
@@ -69,6 +71,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     },
     certificate: {
       learner: (c) => tables.learners.find((l) => l.id === c.learnerId) ?? null,
+    },
+    attestation: {
+      learner: (a) => tables.learners.find((l) => l.id === a.learnerId) ?? null,
     },
   };
 
@@ -194,6 +199,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     keep(tables.interactions, (i) => attemptIds.has(i.attemptId));
     keep(tables.commitLogs, (l) => attemptIds.has(l.attemptId));
     keep(tables.certificates, (c) => attemptIds.has(c.attemptId));
+    keep(tables.attestations, (a) => attemptIds.has(a.attemptId));
     keep(tables.replayEvents, (e) => attemptIds.has(e.attemptId));
   }
 
@@ -255,6 +261,15 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       id: randomUUID(),
       scorePercent: null,
       issuedAt: now(),
+      revokedAt: null,
+      revokedReason: null,
+    })),
+    attestation: table('attestation', tables.attestations, () => ({
+      id: randomUUID(),
+      courseVersionId: null,
+      ip: null,
+      userAgent: null,
+      attestedAt: now(),
       revokedAt: null,
       revokedReason: null,
     })),

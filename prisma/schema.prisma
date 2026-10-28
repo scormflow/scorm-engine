@@ -27,6 +27,7 @@ model Tenant {
   webhookEndpoints  WebhookEndpoint[]
   webhookDeliveries WebhookDelivery[]
   certificates      Certificate[]
+  attestations      Attestation[]
   aiConfigs         AiProviderConfig[]
   aiCalls           AiCallLog[]
   replayEvents      ReplayEvent[]
@@ -79,6 +80,7 @@ model Course {
   scos           Sco[]
   attempts       Attempt[]
   certificates   Certificate[]
+  attestations   Attestation[]
 
   @@index([tenantId])
 }
@@ -147,6 +149,7 @@ model Learner {
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   attempts     Attempt[]
   certificates Certificate[]
+  attestations Attestation[]
 
   @@unique([tenantId, externalId])
   @@index([tenantId])
@@ -231,6 +234,7 @@ model Attempt {
   commits      CommitLog[]
   replayEvents ReplayEvent[]
   certificate  Certificate?
+  attestation  Attestation?
 
   @@index([tenantId])
   @@index([courseId])
@@ -266,6 +270,38 @@ model Certificate {
   learner Learner @relation(fields: [learnerId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, issuedAt])
+  @@index([tenantId, learnerId])
+  @@index([tenantId, courseId])
+}
+
+/// A learner's signed acknowledgement of a statement ("I have read and understood
+/// the policy…") after completing an attempt. Kept as signed; only revocation changes it.
+model Attestation {
+  id        String @id @default(cuid())
+  tenantId  String
+  attemptId String @unique
+  courseId  String
+  /// The release the learner took; null for attempts started before versioning.
+  courseVersionId String?
+  learnerId       String
+
+  /// The exact text the learner agreed to.
+  statement String
+  /// The name the learner typed to sign.
+  signature String
+  ip        String?
+  userAgent String?
+
+  attestedAt    DateTime  @default(now())
+  revokedAt     DateTime?
+  revokedReason String?
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  course  Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  learner Learner @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, attestedAt])
   @@index([tenantId, learnerId])
   @@index([tenantId, courseId])
 }

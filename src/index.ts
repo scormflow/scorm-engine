@@ -128,6 +128,8 @@ export type {
   CertificateView,
   IssueResult,
 } from './certificates/index.js';
+export { AttestationError, AttestationService } from './attestations/index.js';
+export type { AttestationView, AttestInput, AttestResult } from './attestations/index.js';
 export {
   ALL_EVENTS,
   NOOP_SINK,

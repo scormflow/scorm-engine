@@ -22,6 +22,9 @@ export const WEBHOOK_EVENT_TYPES = [
   // Certificates
   'certificate.issued',
   'certificate.revoked',
+  // Attestations
+  'attestation.recorded',
+  'attestation.revoked',
   // cmi5
   'cmi5.session.terminated',
   'cmi5.session.abandoned',
