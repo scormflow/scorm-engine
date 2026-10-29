@@ -58,6 +58,7 @@ POST   /api/v1/courses                        Upload + register a SCORM package
 POST   /api/v1/courses/validate               Validate a package without registering (full report)
 GET    /api/v1/courses                        List courses for the tenant
 GET    /api/v1/courses/:id                    Course metadata + SCO tree
+PATCH  /api/v1/courses/:id                    Course settings (certificateValidityDays)
 GET    /api/v1/courses/:id/content/*          Stream an extracted package file (attempt tokens get their pinned release)
 GET    /api/v1/courses/:id/launch-url         Signed iframe URL to an attempt's SCO (?attemptId=&scoId=)
 
@@ -397,6 +398,11 @@ The date is fixed at issue time, so changing the setting only affects
 certificates issued afterwards. `GET /certificates?status=expired` lists lapsed
 ones and `?expiringWithinDays=30` the valid ones due for renewal.
 
+Courses that renew on a different cycle can override the default with
+`PATCH /courses/:id { "certificateValidityDays": 730 }` (`0` = never expire,
+`null` = back to `CERTIFICATE_VALIDITY_DAYS`). Like the setting, the override
+applies to certificates issued after the change.
+
 ### AI analytics (bring your own AI)
 
 Set `AI_MASTER_KEY` and each tenant can plug in its own model — OpenAI,
@@ -621,7 +627,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Session replay (event timeline from commits + opt-in capture, course heatmaps, engagement scoring)
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
-- [x] Certification expiry (`CERTIFICATE_VALIDITY_DAYS`, `expired` status, expiring-soon filter)
+- [x] Certification expiry (`CERTIFICATE_VALIDITY_DAYS`, per-course override, `expired` status, expiring-soon filter)
 - [ ] Compliance dashboards (audit log, attestation)
 - [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet)
 

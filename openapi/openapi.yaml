@@ -131,8 +131,9 @@ tags:
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
       anyone can check at `GET /certificates/verify/{serial}`. With
       `CERTIFICATE_VALIDITY_DAYS` set, new certificates expire that many days
-      after completion and then report `status: expired`; revocation takes
-      precedence over expiry.
+      after completion and then report `status: expired`; a course's
+      `certificateValidityDays` (`PATCH /courses/{courseId}`) overrides it.
+      Revocation takes precedence over expiry.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -498,6 +499,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Course' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Courses]
+      operationId: updateCourse
+      summary: Update a course's settings
+      description: |
+        `certificateValidityDays` overrides `CERTIFICATE_VALIDITY_DAYS` for
+        certificates issued from now on (`0` = never expire, `null` = use the
+        engine default). Certificates already issued keep their expiry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certificateValidityDays]
+              properties:
+                certificateValidityDays: { type: [integer, 'null'], minimum: 0, maximum: 36500 }
+      responses:
+        '200':
+          description: Updated course
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Course' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Courses]
@@ -2824,6 +2850,9 @@ components:
               properties:
                 number: { type: integer }
                 label: { type: string }
+        certificateValidityDays:
+          type: [integer, 'null']
+          description: Days this course's new certificates stay valid (0 = never expire); null uses `CERTIFICATE_VALIDITY_DAYS`.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
