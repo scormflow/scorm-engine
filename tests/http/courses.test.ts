@@ -72,6 +72,7 @@ describe('POST /api/v1/courses', () => {
     expect(body.scos).toHaveLength(1);
     expect(body.scos[0].launchHref).toBe('index.html');
     expect(body.primaryScoId).toBe('ITEM-1');
+    expect(body.certificateValidityDays).toBeNull();
     expect(await storage.exists(`tenants/${tenantId}/courses/${body.id}/imsmanifest.xml`)).toBe(true);
   });
 

@@ -67,6 +67,10 @@ model Course {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
+  /// Overrides CERTIFICATE_VALIDITY_DAYS for this course's new certificates
+  /// (0 = never expire); null uses the engine default.
+  certificateValidityDays Int?
+
   /// The live release. The columns above mirror it, so readers that predate
   /// versioning keep working; rollback only moves this pointer. Null for a
   /// course uploaded before versioning existed until its next publish.

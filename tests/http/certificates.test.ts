@@ -33,6 +33,9 @@ describe('certificates', () => {
       title: 'Fire Safety',
       scormVersion: 'SCORM_2004_4',
       masteryScore: null,
+      manifest: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     });
   }
 
@@ -221,6 +224,79 @@ describe('certificates', () => {
 
     const pdf = await app.inject({ method: 'GET', url: `/api/v1/certificates/${fresh.id}/pdf`, headers: apiKey });
     expect(pdf.rawPayload.toString('latin1')).toContain(`Valid until ${formatCertificateDate(freshExpiresAt)}`);
+  });
+
+  it('lets a course override CERTIFICATE_VALIDITY_DAYS', async () => {
+    await app.close();
+    await start(createTestEnv({ CERTIFICATE_VALIDITY_DAYS: 365 }));
+    db.tables.courses.push({
+      id: 'course_2',
+      tenantId: TENANT,
+      title: 'First Aid',
+      scormVersion: 'SCORM_12',
+      masteryScore: null,
+      manifest: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const setValidity = (courseId: string, certificateValidityDays: unknown) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/courses/${courseId}`,
+        payload: { certificateValidityDays },
+        headers: apiKey,
+      });
+    const day = 24 * 60 * 60 * 1000;
+    const completedAt = new Date(Date.now() - 10 * day);
+    const issueFor = async (courseId: string, learnerId: string) => {
+      const start = await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${courseId}/attempts`,
+        payload: { learnerId },
+        headers: apiKey,
+      });
+      const attemptId = start.json().attemptId as string;
+      Object.assign(db.tables.attempts.find((a) => a.id === attemptId)!, {
+        status: 'COMPLETED',
+        completionStatus: 'COMPLETED',
+        successStatus: 'PASSED',
+        finishedAt: completedAt,
+      });
+      const res = await app.inject({ method: 'POST', url: `/api/v1/attempts/${attemptId}/certificate`, headers: apiKey });
+      return res.json();
+    };
+
+    const res = await setValidity('course_1', 30);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: 'course_1', certificateValidityDays: 30 });
+    expect((await setValidity('course_2', 0)).json().certificateValidityDays).toBe(0);
+
+    const short = await issueFor('course_1', 'learner-1');
+    expect(short.expiresAt).toBe(new Date(completedAt.getTime() + 30 * day).toISOString());
+    // 0 overrides the engine default with "never expires".
+    expect((await issueFor('course_2', 'learner-1')).expiresAt).toBeNull();
+
+    // Changing the override leaves issued certificates alone; null falls back to the default.
+    expect((await setValidity('course_1', null)).json().certificateValidityDays).toBeNull();
+    const again = await app.inject({ method: 'GET', url: `/api/v1/certificates/${short.id}`, headers: apiKey });
+    expect(again.json().expiresAt).toBe(short.expiresAt);
+    expect((await issueFor('course_1', 'learner-2')).expiresAt).toBe(
+      new Date(completedAt.getTime() + 365 * day).toISOString(),
+    );
+
+    expect((await setValidity('course_1', -1)).statusCode).toBe(400);
+    expect((await setValidity('course_1', 1.5)).statusCode).toBe(400);
+    expect((await setValidity('course_1', '30')).statusCode).toBe(400);
+    expect((await setValidity('course_1', 36_501)).statusCode).toBe(400);
+    const missing = await app.inject({ method: 'PATCH', url: '/api/v1/courses/course_1', payload: {}, headers: apiKey });
+    expect(missing.statusCode).toBe(400);
+    expect((await setValidity('nope', 30)).statusCode).toBe(404);
+    const anonymous = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/courses/course_1',
+      payload: { certificateValidityDays: 30 },
+    });
+    expect(anonymous.statusCode).toBe(401);
   });
 
   it('issues certificates that never expire by default', async () => {

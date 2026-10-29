@@ -111,6 +111,33 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
       return serializeCourse(course);
     });
 
+    app.patch<{ Params: { id: string }; Body: { certificateValidityDays?: unknown } }>(
+      '/:id',
+      { preHandler: app.requireApiKey },
+      async (req, reply) => {
+        const days = req.body?.certificateValidityDays;
+        if (days !== null && (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 36_500)) {
+          return reply.code(400).send({
+            code: 'invalid_request',
+            message: 'certificateValidityDays must be an integer from 0 to 36500, or null',
+          });
+        }
+        const course = await prisma.course.findFirst({
+          where: { id: req.params.id, tenantId: req.tenantId },
+          select: { id: true },
+        });
+        if (!course) {
+          return reply.code(404).send({ code: 'course_not_found', message: 'Course not found' });
+        }
+        const updated = await prisma.course.update({
+          where: { id: course.id },
+          data: { certificateValidityDays: days },
+          include: COURSE_INCLUDE,
+        });
+        return serializeCourse(updated);
+      },
+    );
+
     app.delete<{ Params: { id: string } }>(
       '/:id',
       { preHandler: app.requireApiKey },
@@ -244,6 +271,7 @@ interface SerializableCourse {
   launchUrl: string;
   masteryScore: number | null;
   manifest: unknown;
+  certificateValidityDays?: number | null;
   createdAt: Date;
   updatedAt: Date;
   scos?: Array<{
@@ -291,6 +319,7 @@ function serializeCourse(course: SerializableCourse): Record<string, unknown> {
     currentVersion: course.currentVersion
       ? { number: course.currentVersion.number, label: course.currentVersion.label }
       : null,
+    certificateValidityDays: course.certificateValidityDays ?? null,
     createdAt: course.createdAt.toISOString(),
     updatedAt: course.updatedAt.toISOString(),
   };

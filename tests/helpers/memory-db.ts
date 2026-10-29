@@ -208,6 +208,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       description: null,
       masteryScore: null,
       currentVersionId: null,
+      certificateValidityDays: null,
       createdAt: now(),
       updatedAt: now(),
     })),

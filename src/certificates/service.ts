@@ -37,7 +37,8 @@ export interface CertificateSettings {
   accentColor?: string | undefined;
   /**
    * Days a new certificate stays valid after completion; 0 or omitted never
-   * expires. Stamped at issue time, so changing it leaves issued ones alone.
+   * expires. A course's `certificateValidityDays` overrides it. Stamped at
+   * issue time, so changing either leaves issued ones alone.
    */
   validityDays?: number | undefined;
 }
@@ -379,7 +380,7 @@ export class CertificateIssuer {
         scoreScaled: true,
         lastCommitAt: true,
         finishedAt: true,
-        course: { select: { title: true } },
+        course: { select: { title: true, certificateValidityDays: true } },
         learner: { select: { externalId: true, name: true } },
       },
     });
@@ -397,7 +398,7 @@ export class CertificateIssuer {
 
     const now = new Date();
     const completedAt = attempt.finishedAt ?? attempt.lastCommitAt ?? now;
-    const validityDays = this.settings.validityDays ?? 0;
+    const validityDays = attempt.course?.certificateValidityDays ?? this.settings.validityDays ?? 0;
     const data = {
       tenantId,
       attemptId: attempt.id,
