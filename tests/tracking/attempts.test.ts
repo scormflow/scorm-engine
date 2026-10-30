@@ -65,9 +65,16 @@ function fakePrisma(opts: {
             a.tenantId === where.tenantId &&
             a.courseId === where.courseId &&
             a.learnerId === where.learnerId &&
+            (where.scoId !== undefined ? a.scoId === where.scoId : true) &&
+            (typeof where.status === 'string' ? a.status === where.status : true) &&
             (where.status?.in ? where.status.in.includes(a.status) : true) &&
             (where.id?.not ? a.id !== where.id.not : true),
         );
+      },
+      updateMany: async ({ where, data }: any) => {
+        const rows = state.attempts.filter((a) => where.id.in.includes(a.id) && a.status === where.status);
+        for (const row of rows) Object.assign(row, data);
+        return { count: rows.length };
       },
       create: async ({ data }: any) => {
         const row = {
@@ -190,6 +197,80 @@ describe('startOrResumeAttempt', () => {
     );
     expect(started.resumed).toBe(false);
     expect(state.attempts).toHaveLength(2);
+    // The replaced attempt is closed rather than left open forever.
+    expect(state.attempts[0]).toMatchObject({ id: 'attempt_open', status: 'EXPIRED' });
+    expect(state.attempts[0].finishedAt).toBeInstanceOf(Date);
+  });
+
+  it('reports a restarted attempt the content committed to as abandoned', async () => {
+    const { prisma, state } = fakePrisma();
+    state.learners.push({ id: 'learner_x', tenantId: 't1', externalId: 'u1' });
+    const open = (id: string, extra: Record<string, unknown>) => ({
+      id,
+      tenantId: 't1',
+      courseId: 'course_1',
+      learnerId: 'learner_x',
+      scoId: null,
+      status: 'IN_PROGRESS',
+      sessionTimeSeconds: 0,
+      totalTimeSeconds: 0,
+      ...extra,
+    });
+    state.attempts.push(
+      open('attempt_used', { lastCommitAt: new Date('2026-10-29T10:00:00Z'), sessionTimeSeconds: 300 }),
+      open('attempt_unopened', { lastCommitAt: null }),
+      open('attempt_other_sco', { scoId: 'sco_2', lastCommitAt: new Date('2026-10-29T10:00:00Z') }),
+    );
+    const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+
+    const started = await startOrResumeAttempt(
+      {
+        tenantId: 't1',
+        courseId: 'course_1',
+        learnerExternalId: 'u1',
+        restart: true,
+        events: { emit: (_t, type, data) => events.push({ type, data }) },
+      },
+      prisma,
+    );
+
+    expect(events.map((e) => e.type)).toEqual(['attempt.started', 'attempt.abandoned']);
+    expect(events[1]!.data).toEqual({
+      attemptId: 'attempt_used',
+      courseId: 'course_1',
+      scoId: null,
+      learnerId: 'u1',
+      replacedBy: started.attemptId,
+    });
+    const status = (id: string) => state.attempts.find((a) => a.id === id).status;
+    expect(status('attempt_unopened')).toBe('EXPIRED');
+    expect(status('attempt_other_sco')).toBe('IN_PROGRESS');
+    // The abandoned session still counts towards the learner's total time.
+    expect(started.context.totalTime).toBe('PT5M');
+  });
+
+  it('does not close anything when resuming', async () => {
+    const { prisma, state } = fakePrisma();
+    state.learners.push({ id: 'learner_x', tenantId: 't1', externalId: 'u1' });
+    state.attempts.push({
+      id: 'attempt_open',
+      tenantId: 't1',
+      courseId: 'course_1',
+      learnerId: 'learner_x',
+      scoId: null,
+      status: 'IN_PROGRESS',
+      lastCommitAt: new Date(),
+      sessionTimeSeconds: 0,
+      totalTimeSeconds: 0,
+    });
+    const events: string[] = [];
+
+    await startOrResumeAttempt(
+      { tenantId: 't1', courseId: 'course_1', learnerExternalId: 'u1', events: { emit: (_t, type) => events.push(type) } },
+      prisma,
+    );
+    expect(state.attempts[0].status).toBe('IN_PROGRESS');
+    expect(events).toEqual([]);
   });
 
   it('rejects an unknown course', async () => {

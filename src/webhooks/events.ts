@@ -11,6 +11,7 @@ export const WEBHOOK_EVENT_TYPES = [
   'attempt.started',
   'attempt.suspended',
   'attempt.terminated',
+  'attempt.abandoned',
   'course.completed',
   'course.passed',
   'course.failed',

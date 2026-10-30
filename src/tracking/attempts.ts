@@ -49,9 +49,15 @@ export interface StartAttemptInput {
   learnerExternalId: string;
   learnerName?: string | undefined;
   mode?: string | undefined;
-  /** Force a brand-new attempt even if a resumable one exists. */
+  /**
+   * Force a brand-new attempt even if a resumable one exists. The open
+   * attempts it replaces are closed as `EXPIRED`.
+   */
   restart?: boolean | undefined;
-  /** Told about a newly created attempt (`attempt.started`). */
+  /**
+   * Told about a newly created attempt (`attempt.started`) and the open ones a
+   * restart closed (`attempt.abandoned`).
+   */
   events?: EventSink | undefined;
 }
 
@@ -114,6 +120,11 @@ export async function startOrResumeAttempt(
   }
 
   const learner = await upsertLearner(prisma, input.tenantId, input.learnerExternalId, input.learnerName);
+
+  // Closed before the time is summed so the abandoned sessions count towards total_time.
+  const abandoned = input.restart
+    ? await abandonOpenAttempts(prisma, input.tenantId, input.courseId, learner.id, sco?.id ?? null)
+    : [];
 
   const existing = input.restart
     ? null
@@ -182,6 +193,15 @@ export async function startOrResumeAttempt(
     scoId: sco?.identifier ?? null,
     learnerId: input.learnerExternalId,
   });
+  for (const attemptId of abandoned) {
+    input.events?.emit(input.tenantId, 'attempt.abandoned', {
+      attemptId,
+      courseId: input.courseId,
+      scoId: sco?.identifier ?? null,
+      learnerId: input.learnerExternalId,
+      replacedBy: created.id,
+    });
+  }
 
   return {
     attemptId: created.id,
@@ -770,6 +790,31 @@ async function upsertLearner(
     update: name ? { name } : {},
     select: { id: true },
   });
+}
+
+/**
+ * Close the learner's open attempts on a course/SCO as `EXPIRED`. Returns the
+ * ones the content had committed to — those count as abandoned; an attempt
+ * that never got a commit just closes.
+ */
+async function abandonOpenAttempts(
+  prisma: PrismaClient,
+  tenantId: string,
+  courseId: string,
+  learnerId: string,
+  scoId: string | null,
+): Promise<string[]> {
+  const open = await prisma.attempt.findMany({
+    where: { tenantId, courseId, learnerId, scoId, status: 'IN_PROGRESS' },
+    select: { id: true, lastCommitAt: true },
+  });
+  if (open.length === 0) return [];
+
+  await prisma.attempt.updateMany({
+    where: { id: { in: open.map((a) => a.id) }, status: 'IN_PROGRESS' },
+    data: { status: 'EXPIRED', finishedAt: new Date() },
+  });
+  return open.filter((a) => a.lastCommitAt).map((a) => a.id);
 }
 
 /** Sum session time across the learner's *finished* attempts (excluding `exceptId`). */

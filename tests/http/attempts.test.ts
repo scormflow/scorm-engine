@@ -102,9 +102,16 @@ function attemptsPrisma() {
             a.tenantId === where.tenantId &&
             a.courseId === where.courseId &&
             a.learnerId === where.learnerId &&
+            (where.scoId !== undefined ? a.scoId === where.scoId : true) &&
+            (typeof where.status === 'string' ? a.status === where.status : true) &&
             (where.status?.in ? where.status.in.includes(a.status) : true) &&
             (where.id?.not ? a.id !== where.id.not : true),
         ),
+      updateMany: async ({ where, data }: any) => {
+        const rows = db.attempts.filter((a) => where.id.in.includes(a.id) && a.status === where.status);
+        for (const row of rows) Object.assign(row, data);
+        return { count: rows.length };
+      },
       create: async ({ data }: any) => {
         const row = { id: id('attempt'), sessionTimeSeconds: 0, totalTimeSeconds: 0, scoId: null, cmiSnapshot: {}, ...data };
         db.attempts.push(row);
@@ -570,5 +577,32 @@ describe('attempts runtime routes (webhook events)', () => {
     await commit(attemptId, { 'cmi.exit': 'suspend', 'cmi.location': 'p2' }, true);
     expect(events.map((e) => e.type)).toEqual(['attempt.suspended']);
     expect(events[0]!.data).toMatchObject({ attemptId, learnerId: 'u1' });
+  });
+
+  it('reports a restart over an open attempt as attempt.abandoned and closes it', async () => {
+    const first = (await startAttempt()).json().attemptId;
+    await commit(first, { 'cmi.exit': 'suspend', 'cmi.location': 'p2' }, true);
+    events.length = 0;
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${COURSE_ID}/attempts`,
+      payload: { learnerId: 'u1', restart: true },
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(201);
+    const second = res.json().attemptId;
+    expect(events.map((e) => e.type)).toEqual(['attempt.started', 'attempt.abandoned']);
+    expect(events[1]!.data).toEqual({
+      attemptId: first,
+      courseId: COURSE_ID,
+      scoId: null,
+      learnerId: 'u1',
+      replacedBy: second,
+    });
+
+    // The abandoned attempt can no longer be written to or resumed.
+    expect((await commit(first, { 'cmi.location': 'p3' })).statusCode).toBe(409);
+    expect((await startAttempt()).json()).toMatchObject({ attemptId: second, resumed: true });
   });
 });
