@@ -278,7 +278,9 @@ curl -X POST $ENGINE/api/v1/webhooks -H "X-API-Key: $KEY" -H "content-type: appl
 
 Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.completed`,
 `course.passed`, `course.failed`, `score.updated` (SCORM attempts — each fires on
-the transition, not on every commit); `objective.mastered` (a SCORM objective's
+the transition, not on every commit); `attempt.abandoned` (a `restart: true` start
+closed an open attempt the content had committed to; `data.replacedBy` is the new
+attempt); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`; `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,

@@ -824,7 +824,9 @@ paths:
         committed CMI snapshot so the player can rehydrate the SCO.
 
         Pass `restart: true` to force a brand-new attempt even when a resumable
-        one exists.
+        one exists. The learner's open attempts on that SCO are closed as
+        `EXPIRED`; each one the content had committed to is reported as
+        `attempt.abandoned`.
       requestBody:
         required: true
         content:
@@ -3945,6 +3947,7 @@ components:
         - attempt.started
         - attempt.suspended
         - attempt.terminated
+        - attempt.abandoned
         - course.completed
         - course.passed
         - course.failed
