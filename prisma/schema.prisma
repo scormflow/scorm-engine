@@ -30,6 +30,7 @@ model Tenant {
   aiConfigs         AiProviderConfig[]
   aiCalls           AiCallLog[]
   replayEvents      ReplayEvent[]
+  topics            Topic[]
 }
 
 model ApiKey {
@@ -78,6 +79,7 @@ model Course {
   scos           Sco[]
   attempts       Attempt[]
   certificates   Certificate[]
+  lessons        Lesson[]
 
   @@index([tenantId])
 }
@@ -133,6 +135,74 @@ model Sco {
   attempts Attempt[]
 
   @@unique([courseId, identifier])
+  @@index([courseId])
+}
+
+// ---------------------------------------------------------------------------
+// Course hierarchy: Topic → Chapter → Lesson (each lesson wraps one course)
+// ---------------------------------------------------------------------------
+
+enum AccessTier {
+  FREE
+  PAID
+}
+
+/// A learning path. Chapters and lessons are ordered by `position`, so they
+/// can be re-sequenced without re-uploading anything.
+model Topic {
+  id            String   @id @default(cuid())
+  tenantId      String
+  /// URL-safe handle, unique per tenant, e.g. `workplace-safety`.
+  slug          String
+  title         String
+  description   String?
+  coverImageUrl String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chapters Chapter[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+}
+
+model Chapter {
+  id          String   @id @default(cuid())
+  tenantId    String
+  topicId     String
+  title       String
+  description String?
+  /// 0-based order within the topic.
+  position    Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  topic   Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  @@index([topicId, position])
+}
+
+/// One ordered unit of a chapter, launched as its course. A course may back
+/// several lessons; it can't be deleted while any lesson still uses it.
+model Lesson {
+  id               String     @id @default(cuid())
+  tenantId         String
+  chapterId        String
+  courseId         String
+  title            String
+  /// 0-based order within the chapter.
+  position         Int
+  accessTier       AccessTier
+  estimatedMinutes Int?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  course  Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@index([chapterId, position])
   @@index([courseId])
 }
 

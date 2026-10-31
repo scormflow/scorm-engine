@@ -122,6 +122,13 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
         if (!course) {
           return reply.code(404).send({ code: 'course_not_found', message: 'Course not found' });
         }
+        const lessons = await prisma.lesson.count({ where: { courseId: course.id } });
+        if (lessons > 0) {
+          return reply.code(409).send({
+            code: 'course_in_use',
+            message: `Course is used by ${lessons} lesson(s); remove them from their topics first`,
+          });
+        }
         const releases = await prisma.courseVersion.findMany({
           where: { courseId: course.id },
           select: { storageKey: true },

@@ -25,6 +25,9 @@ export interface MemoryDb {
     aiConfigs: Row[];
     aiCalls: Row[];
     replayEvents: Row[];
+    topics: Row[];
+    chapters: Row[];
+    lessons: Row[];
   };
 }
 
@@ -49,6 +52,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     aiConfigs: [],
     aiCalls: [],
     replayEvents: [],
+    topics: [],
+    chapters: [],
+    lessons: [],
   };
 
   // Relations each model can expand through select/include.
@@ -68,16 +74,23 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     certificate: {
       learner: (c) => tables.learners.find((l) => l.id === c.learnerId) ?? null,
     },
+    topic: {
+      chapters: (t) => tables.chapters.filter((c) => c.topicId === t.id),
+    },
+    chapter: {
+      lessons: (c) => tables.lessons.filter((l) => l.chapterId === c.id),
+    },
   };
+  const relationModel: Record<string, string> = { chapters: 'chapter', lessons: 'lesson' };
 
   function project(model: string, row: Row, args: { select?: any; include?: any }): Row {
     const rels = relations[model] ?? {};
     const expand = (key: string, spec: any) => {
       const value = rels[key]!(row);
       if (spec === true || value === null) return value;
-      const nestedModel = key === 'course' ? 'course' : key;
+      const nestedModel = relationModel[key] ?? key;
       return Array.isArray(value)
-        ? value.map((v) => project(nestedModel, v, spec))
+        ? order(value, spec.orderBy).map((v) => project(nestedModel, v, spec))
         : project(nestedModel, value, spec);
     };
     if (args.select) {
@@ -168,6 +181,8 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
         if (!row) throw new Error(`${model} not found`);
         rows.splice(rows.indexOf(row), 1);
         if (model === 'course') cascadeCourse(row.id);
+        if (model === 'topic') cascadeTopic(row.id);
+        if (model === 'chapter') cascadeChapter(row.id);
         return row;
       },
       deleteMany: async (args: any = {}) => {
@@ -178,13 +193,23 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     };
   }
 
+  const keep = (rows: Row[], drop: (r: Row) => boolean) => {
+    const remaining = rows.filter((r) => !drop(r));
+    rows.length = 0;
+    rows.push(...remaining);
+  };
+
+  function cascadeTopic(topicId: string) {
+    for (const chapter of tables.chapters.filter((c) => c.topicId === topicId)) cascadeChapter(chapter.id);
+    keep(tables.chapters, (c) => c.topicId === topicId);
+  }
+
+  function cascadeChapter(chapterId: string) {
+    keep(tables.lessons, (l) => l.chapterId === chapterId);
+  }
+
   function cascadeCourse(courseId: string) {
     const attemptIds = new Set(tables.attempts.filter((a) => a.courseId === courseId).map((a) => a.id));
-    const keep = (rows: Row[], drop: (r: Row) => boolean) => {
-      const remaining = rows.filter((r) => !drop(r));
-      rows.length = 0;
-      rows.push(...remaining);
-    };
     keep(tables.scos, (s) => s.courseId === courseId);
     keep(tables.courseVersions, (v) => v.courseId === courseId);
     keep(tables.attempts, (a) => attemptIds.has(a.id));
@@ -268,6 +293,25 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       location: null,
       data: {},
       createdAt: now(),
+    })),
+    topic: table('topic', tables.topics, () => ({
+      id: randomUUID(),
+      description: null,
+      coverImageUrl: null,
+      createdAt: now(),
+      updatedAt: now(),
+    })),
+    chapter: table('chapter', tables.chapters, () => ({
+      id: randomUUID(),
+      description: null,
+      createdAt: now(),
+      updatedAt: now(),
+    })),
+    lesson: table('lesson', tables.lessons, () => ({
+      id: randomUUID(),
+      estimatedMinutes: null,
+      createdAt: now(),
+      updatedAt: now(),
     })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);
