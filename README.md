@@ -68,6 +68,18 @@ GET    /api/v1/courses/:id/versions/:number   One release
 PATCH  /api/v1/courses/:id/versions/:number   Edit its release notes
 POST   /api/v1/courses/:id/rollback           Make an existing release live again ({ version })
 
+POST   /api/v1/topics                         Create a topic (learning path)
+GET    /api/v1/topics                         List topics
+GET    /api/v1/topics/:id                     Full tree: chapters → lessons, with each lesson's access tier
+PATCH  /api/v1/topics/:id                     Rename / re-slug / edit
+DELETE /api/v1/topics/:id                     Delete a topic with its chapters and lessons
+POST   /api/v1/topics/:id/chapters            Add a chapter ({ title, position? })
+PATCH  /api/v1/chapters/:id                   Rename / reorder a chapter
+DELETE /api/v1/chapters/:id                   Delete a chapter and its lessons
+POST   /api/v1/chapters/:id/lessons           Add a lesson ({ courseId, accessTier?, position? })
+PATCH  /api/v1/lessons/:id                    Reorder / retier / move to another chapter
+DELETE /api/v1/lessons/:id                    Remove a lesson (the course stays)
+
 POST   /api/v1/courses/:id/attempts           Start or resume a learner attempt
 GET    /api/v1/attempts/:id                   Attempt state (objectives, interactions)
 GET    /api/v1/attempts/:id/runtime           Rehydrate CMI for a (re)launched SCO
@@ -206,6 +218,31 @@ curl -X POST $ENGINE/api/v1/courses/$COURSE/rollback -H "X-API-Key: $KEY" \
 - Events: `course.version.published`, `course.version.rolled_back`.
 - Courses uploaded before versioning get a baseline release `1.0` (no file
   inventory, so its asset diff is `null`) the first time you publish to them.
+
+### Topics, chapters and lessons
+
+Group uploaded courses into learning paths: a **topic** holds ordered
+**chapters**, a chapter holds ordered **lessons**, and each lesson points at
+one course. The hierarchy is optional — courses stay launchable on their own —
+and one course can back several lessons.
+
+```bash
+curl -X POST $ENGINE/api/v1/topics -H "X-API-Key: $KEY" \
+  -H "content-type: application/json" -d '{"title":"Workplace Safety"}'     # slug: workplace-safety
+curl -X POST $ENGINE/api/v1/topics/$TOPIC/chapters -H "X-API-Key: $KEY" \
+  -H "content-type: application/json" -d '{"title":"Fire"}'
+curl -X POST $ENGINE/api/v1/chapters/$CHAPTER/lessons -H "X-API-Key: $KEY" \
+  -H "content-type: application/json" -d "{\"courseId\":\"$COURSE\"}"
+```
+
+- **Order** is a 0-based `position`. Sending one on create or `PATCH` moves the
+  item there and renumbers its siblings; past-the-end positions append.
+  `PATCH /lessons/:id` with `chapterId` moves a lesson to another chapter.
+- **Access tier** (`free` / `paid`) defaults to the demo rule: the first lesson
+  of the first chapter is `free`, every other lesson `paid`. It is only a label
+  for now — launches are not gated yet.
+- A course used by any lesson can't be deleted (`409 course_in_use`); remove
+  the lessons first.
 
 ### xAPI attachments
 
@@ -603,6 +640,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Live event stream (`GET /events/stream`, Server-Sent Events)
 - [x] Plugin system (`plugins: [analyticsPlugin(), …]`, routes under `/plugins/:name`, `PLUGINS` env for built-ins)
 - [ ] `certificatePlugin()` — certificates are still built in, toggled by `CERTIFICATES_ENABLED`
+- [x] Course hierarchy: Topic → Chapter → Lesson authoring with ordering and access tiers
+- [ ] Entitlements + paid-lesson gating, chapter quizzes and final exams
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)

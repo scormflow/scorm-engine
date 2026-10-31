@@ -130,6 +130,15 @@ tags:
       title and score are snapshotted at issue time; the PDF is rendered on
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
       anyone can check at `GET /certificates/verify/{serial}`.
+  - name: Topics
+    description: |
+      Learning paths built from uploaded courses: a topic holds ordered
+      chapters, a chapter holds ordered lessons, and each lesson points at one
+      course (a course may back several lessons). Order is a 0-based
+      `position`; sending one moves the item there and renumbers its siblings.
+      A lesson's `accessTier` defaults to the demo rule — the first lesson of
+      the first chapter is `free`, the rest `paid` — and is not enforced on
+      launch yet.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -502,6 +511,11 @@ paths:
       responses:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A lesson still uses the course (`course_in_use`); remove it from its topics first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /courses/{courseId}/launch-url:
     parameters:
@@ -811,6 +825,234 @@ paths:
   # ─────────────────────────────────────────────────────────────────────────
   # Attempts
   # ─────────────────────────────────────────────────────────────────────────
+  /topics:
+    get:
+      tags: [Topics]
+      summary: List topics, newest first
+      responses:
+        '200':
+          description: Topics (without their chapters)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Topic' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Topics]
+      summary: Create a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopicInput' }
+      responses:
+        '201':
+          description: The new, empty topic
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicTree' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Another topic already uses the slug (`topic_slug_taken`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /topics/{topicId}:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    get:
+      tags: [Topics]
+      summary: Get a topic with its chapters and lessons
+      responses:
+        '200':
+          description: Topic tree, chapters and lessons in order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicTree' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Topics]
+      summary: Update a topic
+      description: Only the fields sent change. `description` and `coverImageUrl` accept `null` to clear.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopicPatch' }
+      responses:
+        '200':
+          description: The updated topic tree
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicTree' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Another topic already uses the slug (`topic_slug_taken`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Topics]
+      summary: Delete a topic with its chapters and lessons
+      description: The courses the lessons pointed at are kept.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /topics/{topicId}/chapters:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    post:
+      tags: [Topics]
+      summary: Add a chapter to a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                position:
+                  type: integer
+                  minimum: 0
+                  description: Where to insert it; appended when omitted or past the end.
+      responses:
+        '201':
+          description: The new chapter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chapter' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /chapters/{chapterId}:
+    parameters:
+      - $ref: '#/components/parameters/ChapterId'
+    patch:
+      tags: [Topics]
+      summary: Rename or reorder a chapter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                position:
+                  type: integer
+                  minimum: 0
+                  description: Move the chapter here; the other chapters are renumbered.
+      responses:
+        '200':
+          description: The updated chapter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chapter' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Topics]
+      summary: Delete a chapter and its lessons
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /chapters/{chapterId}/lessons:
+    parameters:
+      - $ref: '#/components/parameters/ChapterId'
+    post:
+      tags: [Topics]
+      summary: Add a lesson to a chapter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courseId]
+              properties:
+                courseId: { type: string, description: The uploaded course the lesson launches. }
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Defaults to the course title.
+                accessTier:
+                  $ref: '#/components/schemas/AccessTier'
+                  description: Defaults to `free` for the first lesson of the first chapter, `paid` otherwise.
+                estimatedMinutes: { type: [integer, 'null'], minimum: 1 }
+                position:
+                  type: integer
+                  minimum: 0
+                  description: Where to insert it; appended when omitted or past the end.
+      responses:
+        '201':
+          description: The new lesson
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lesson' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: Chapter or course not found (`chapter_not_found`, `course_not_found`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /lessons/{lessonId}:
+    parameters:
+      - name: lessonId
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [Topics]
+      summary: Reorder, retier or move a lesson
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                courseId: { type: string }
+                accessTier: { $ref: '#/components/schemas/AccessTier' }
+                estimatedMinutes: { type: [integer, 'null'], minimum: 1 }
+                chapterId:
+                  type: string
+                  description: Move the lesson to this chapter (appended unless `position` is sent).
+                position:
+                  type: integer
+                  minimum: 0
+                  description: Move the lesson here within its (new) chapter; siblings are renumbered.
+      responses:
+        '200':
+          description: The updated lesson
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lesson' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Topics]
+      summary: Remove a lesson
+      description: The course it pointed at is kept.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /courses/{courseId}/attempts:
     parameters:
       - $ref: '#/components/parameters/CourseId'
@@ -2616,6 +2858,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    TopicId:
+      name: topicId
+      in: path
+      required: true
+      schema: { type: string }
+    ChapterId:
+      name: chapterId
+      in: path
+      required: true
+      schema: { type: string }
     AttemptId:
       name: attemptId
       in: path
@@ -3648,6 +3900,77 @@ components:
         more:
           type: string
           description: Relative URL of the next page, or an empty string when the result set is exhausted.
+
+    # ── Topics ───────────────────────────────────────────────────────────
+    AccessTier:
+      type: string
+      enum: [free, paid]
+    TopicInput:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        slug:
+          type: string
+          pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+          maxLength: 80
+          description: Unique per tenant. Derived from the title when omitted.
+        description: { type: [string, 'null'], maxLength: 2000 }
+        coverImageUrl: { type: [string, 'null'], format: uri }
+    TopicPatch:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        slug: { type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 80 }
+        description: { type: [string, 'null'], maxLength: 2000 }
+        coverImageUrl: { type: [string, 'null'], format: uri }
+    Topic:
+      type: object
+      required: [id, slug, title, description, coverImageUrl, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        slug: { type: string, example: workplace-safety }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        coverImageUrl: { type: [string, 'null'], format: uri }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TopicTree:
+      allOf:
+        - $ref: '#/components/schemas/Topic'
+        - type: object
+          required: [chapters]
+          properties:
+            chapters:
+              type: array
+              items: { $ref: '#/components/schemas/Chapter' }
+    Chapter:
+      type: object
+      required: [id, topicId, title, description, position, lessons, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        topicId: { type: string }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        position: { type: integer, minimum: 0, description: 0-based order within the topic. }
+        lessons:
+          type: array
+          items: { $ref: '#/components/schemas/Lesson' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Lesson:
+      type: object
+      required: [id, chapterId, courseId, title, position, accessTier, estimatedMinutes, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        chapterId: { type: string }
+        courseId: { type: string }
+        title: { type: string }
+        position: { type: integer, minimum: 0, description: 0-based order within the chapter. }
+        accessTier: { $ref: '#/components/schemas/AccessTier' }
+        estimatedMinutes: { type: [integer, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
 
     # ── Certificates ─────────────────────────────────────────────────────
     Certificate:
