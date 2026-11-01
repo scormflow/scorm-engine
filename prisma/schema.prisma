@@ -31,6 +31,7 @@ model Tenant {
   aiCalls           AiCallLog[]
   replayEvents      ReplayEvent[]
   topics            Topic[]
+  entitlements      Entitlement[]
 }
 
 model ApiKey {
@@ -160,8 +161,9 @@ model Topic {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chapters Chapter[]
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chapters     Chapter[]
+  entitlements Entitlement[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
@@ -204,6 +206,34 @@ model Lesson {
 
   @@index([chapterId, position])
   @@index([courseId])
+}
+
+enum EntitlementStatus {
+  ACTIVE
+  REVOKED
+}
+
+/// A learner's right to the paid lessons of a topic, granted by whatever
+/// commerce layer the host runs (the engine never takes payments). An active
+/// grant past `expiresAt` is reported as `expired`.
+model Entitlement {
+  id        String            @id @default(cuid())
+  tenantId  String
+  /// The learner's id in the calling system, as passed to `POST /courses/:id/attempts`.
+  learnerId String
+  topicId   String
+  status    EntitlementStatus @default(ACTIVE)
+  /// Free-form origin of the grant, e.g. `stripe`, `admin`, `coupon:SPRING`.
+  source    String
+  grantedAt DateTime          @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  topic  Topic  @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, learnerId])
+  @@index([topicId])
 }
 
 model Learner {

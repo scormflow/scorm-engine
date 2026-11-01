@@ -21,6 +21,7 @@ import { cmi5Routes } from './routes/cmi5.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { certificateRoutes } from './routes/certificates.js';
 import { topicRoutes } from './routes/topics.js';
+import { entitlementRoutes } from './routes/entitlements.js';
 import { CertificateIssuer } from '../certificates/index.js';
 import { AiService, KeyVault, parseMasterKey } from '../ai/index.js';
 import { aiRoutes } from './routes/ai.js';
@@ -169,6 +170,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(registerRoutes);
       await api.register(coursesRoutes({ prisma, storage, events }), { prefix: '/courses' });
       await api.register(topicRoutes({ prisma }));
+      await api.register(entitlementRoutes({ prisma, events }));
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
         attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates }),

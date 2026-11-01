@@ -28,6 +28,7 @@ export interface MemoryDb {
     topics: Row[];
     chapters: Row[];
     lessons: Row[];
+    entitlements: Row[];
   };
 }
 
@@ -55,6 +56,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     topics: [],
     chapters: [],
     lessons: [],
+    entitlements: [],
   };
 
   // Relations each model can expand through select/include.
@@ -79,6 +81,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     },
     chapter: {
       lessons: (c) => tables.lessons.filter((l) => l.chapterId === c.id),
+    },
+    lesson: {
+      chapter: (l) => tables.chapters.find((c) => c.id === l.chapterId) ?? null,
     },
   };
   const relationModel: Record<string, string> = { chapters: 'chapter', lessons: 'lesson' };
@@ -202,6 +207,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
   function cascadeTopic(topicId: string) {
     for (const chapter of tables.chapters.filter((c) => c.topicId === topicId)) cascadeChapter(chapter.id);
     keep(tables.chapters, (c) => c.topicId === topicId);
+    keep(tables.entitlements, (e) => e.topicId === topicId);
   }
 
   function cascadeChapter(chapterId: string) {
@@ -312,6 +318,13 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       estimatedMinutes: null,
       createdAt: now(),
       updatedAt: now(),
+    })),
+    entitlement: table('entitlement', tables.entitlements, () => ({
+      id: randomUUID(),
+      status: 'ACTIVE',
+      expiresAt: null,
+      revokedAt: null,
+      grantedAt: now(),
     })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);

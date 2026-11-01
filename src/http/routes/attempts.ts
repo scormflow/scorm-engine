@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
 import type { PrismaClient } from '../../db/client.js';
+import { createEntitlementService, EntitlementError } from '../../entitlements/index.js';
 import {
   applyCommit,
   AttemptServiceError,
@@ -30,6 +31,8 @@ interface StartBody {
   scoId?: string;
   mode?: string;
   restart?: boolean;
+  /** Launch the course as this lesson; paid lessons need an active entitlement. */
+  lessonId?: string;
 }
 
 interface CommitBody {
@@ -59,6 +62,7 @@ const MAX_SYNC_COMMITS = 500;
 export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
   const { prisma } = deps;
   const validationMode: ValidationMode = deps.validationMode ?? 'lenient';
+  const entitlements = createEntitlementService({ prisma });
 
   return async function (app: FastifyInstance): Promise<void> {
     app.post<{ Params: { courseId: string }; Body: StartBody }>(
@@ -72,6 +76,21 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
         }
 
         try {
+          if (body.lessonId !== undefined) {
+            const access = await entitlements.access(req.tenantId, learnerId, body.lessonId);
+            if (access.courseId !== req.params.courseId) {
+              return reply
+                .code(400)
+                .send({ code: 'invalid_request', message: 'lessonId belongs to a different course' });
+            }
+            if (!access.allowed) {
+              return reply.code(403).send({
+                code: 'locked',
+                message: 'This lesson needs an active entitlement for its topic',
+                details: { lessonId: access.lessonId, topicId: access.topicId },
+              });
+            }
+          }
           const started = await startOrResumeAttempt(
             {
               tenantId: req.tenantId,
@@ -248,7 +267,7 @@ function normalizeValues(
 }
 
 function handleServiceError(err: unknown, reply: import('fastify').FastifyReply) {
-  if (err instanceof AttemptServiceError) {
+  if (err instanceof AttemptServiceError || err instanceof EntitlementError) {
     return reply.code(err.status).send({ code: err.code, message: err.message });
   }
   throw err;
