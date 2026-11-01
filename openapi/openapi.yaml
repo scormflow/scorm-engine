@@ -137,8 +137,16 @@ tags:
       course (a course may back several lessons). Order is a 0-based
       `position`; sending one moves the item there and renumbers its siblings.
       A lesson's `accessTier` defaults to the demo rule — the first lesson of
-      the first chapter is `free`, the rest `paid` — and is not enforced on
-      launch yet.
+      the first chapter is `free`, the rest `paid`. Paid lessons are gated by
+      entitlements (see Entitlements).
+  - name: Entitlements
+    description: |
+      Freemium gating. A learner may launch a topic's `paid` lessons while they
+      hold an active entitlement for the topic; `free` lessons are open to
+      everyone. The engine takes no payments — the host's commerce layer
+      grants and revokes entitlements (after a purchase, coupon, admin grant…)
+      and subscribes to `entitlement.granted` / `entitlement.revoked`. Starting
+      an attempt with a `lessonId` enforces the gate (`403 locked`).
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -1053,6 +1061,132 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /topics/{topicId}/outline:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    get:
+      tags: [Entitlements]
+      summary: Learner-facing topic tree with locked lessons
+      description: |
+        Every lesson is listed so the UI can show a paywall; `locked` is true for
+        `paid` lessons unless `learnerId` holds an active entitlement for the topic.
+        Without `learnerId` every paid lesson is locked.
+      parameters:
+        - name: learnerId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Topic tree with per-lesson `locked`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicOutline' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /entitlements:
+    get:
+      tags: [Entitlements]
+      summary: List a learner's entitlements, newest first
+      parameters:
+        - name: learnerId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: topicId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/EntitlementStatus' }
+      responses:
+        '200':
+          description: The learner's grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Entitlement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Entitlements]
+      summary: Grant a learner access to a topic's paid lessons
+      description: Each call records a new grant. Emits `entitlement.granted`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learnerId, topicId, source]
+              properties:
+                learnerId: { type: string, minLength: 1, maxLength: 255 }
+                topicId: { type: string }
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  description: Where the grant came from, e.g. `stripe`, `admin`, `coupon:SPRING`.
+                expiresAt:
+                  type: [string, 'null']
+                  format: date-time
+                  description: Must be in the future; omit or `null` for no expiry.
+      responses:
+        '201':
+          description: The new grant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /entitlements/check:
+    post:
+      tags: [Entitlements]
+      summary: Check whether a learner may launch a lesson
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learnerId, lessonId]
+              properties:
+                learnerId: { type: string }
+                lessonId: { type: string }
+      responses:
+        '200':
+          description: The access decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LessonAccess' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /entitlements/{entitlementId}:
+    parameters:
+      - name: entitlementId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [Entitlements]
+      summary: Revoke an entitlement
+      description: |
+        The grant is kept with status `revoked`. Revoking twice is a no-op.
+        Emits `entitlement.revoked`. Attempts already started keep running.
+      responses:
+        '200':
+          description: The revoked grant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlement' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /courses/{courseId}/attempts:
     parameters:
       - $ref: '#/components/parameters/CourseId'
@@ -1098,6 +1232,12 @@ paths:
                   type: boolean
                   default: false
                   description: Force a new attempt instead of resuming an open one.
+                lessonId:
+                  type: string
+                  description: |
+                    Launch the course as this lesson of a topic. A `paid` lesson needs
+                    an active entitlement for its topic, else `403 locked`. The lesson
+                    must point at this course. Omit it to launch the course on its own.
       responses:
         '201':
           description: New attempt created (ab-initio).
@@ -1110,6 +1250,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/StartAttemptResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: The lesson is `paid` and the learner has no active entitlement for its topic (`locked`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LockedError' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /attempts/{attemptId}:
@@ -3972,6 +4117,81 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
+    # ── Entitlements ─────────────────────────────────────────────────────
+    EntitlementStatus:
+      type: string
+      enum: [active, expired, revoked]
+      description: An active grant past `expiresAt` is `expired`.
+    Entitlement:
+      type: object
+      required: [id, learnerId, topicId, status, source, grantedAt, expiresAt, revokedAt]
+      properties:
+        id: { type: string }
+        learnerId: { type: string }
+        topicId: { type: string }
+        status: { $ref: '#/components/schemas/EntitlementStatus' }
+        source: { type: string }
+        grantedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+    LessonAccess:
+      type: object
+      required: [allowed, reason, lessonId, topicId, courseId, accessTier, entitlementId]
+      properties:
+        allowed: { type: boolean }
+        reason: { type: string, enum: [free, entitled, no_entitlement] }
+        lessonId: { type: string }
+        topicId: { type: string }
+        courseId: { type: string }
+        accessTier: { $ref: '#/components/schemas/AccessTier' }
+        entitlementId:
+          type: [string, 'null']
+          description: The grant that unlocked a paid lesson.
+    OutlineLesson:
+      allOf:
+        - $ref: '#/components/schemas/Lesson'
+        - type: object
+          required: [locked]
+          properties:
+            locked: { type: boolean }
+    TopicOutline:
+      allOf:
+        - $ref: '#/components/schemas/Topic'
+        - type: object
+          required: [entitled, chapters]
+          properties:
+            entitled:
+              type: boolean
+              description: The learner holds an active entitlement for the topic.
+            chapters:
+              type: array
+              items:
+                type: object
+                required: [id, topicId, title, description, position, lessons, createdAt, updatedAt]
+                properties:
+                  id: { type: string }
+                  topicId: { type: string }
+                  title: { type: string }
+                  description: { type: [string, 'null'] }
+                  position: { type: integer, minimum: 0 }
+                  lessons:
+                    type: array
+                    items: { $ref: '#/components/schemas/OutlineLesson' }
+                  createdAt: { type: string, format: date-time }
+                  updatedAt: { type: string, format: date-time }
+    LockedError:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [details]
+          properties:
+            details:
+              type: object
+              required: [lessonId, topicId]
+              properties:
+                lessonId: { type: string }
+                topicId: { type: string }
+
     # ── Certificates ─────────────────────────────────────────────────────
     Certificate:
       type: object
@@ -4275,6 +4495,8 @@ components:
         - objective.mastered
         - certificate.issued
         - certificate.revoked
+        - entitlement.granted
+        - entitlement.revoked
         - cmi5.session.terminated
         - cmi5.session.abandoned
         - cmi5.au.waived

@@ -79,6 +79,12 @@ DELETE /api/v1/chapters/:id                   Delete a chapter and its lessons
 POST   /api/v1/chapters/:id/lessons           Add a lesson ({ courseId, accessTier?, position? })
 PATCH  /api/v1/lessons/:id                    Reorder / retier / move to another chapter
 DELETE /api/v1/lessons/:id                    Remove a lesson (the course stays)
+GET    /api/v1/topics/:id/outline             Learner view: every lesson with `locked` (?learnerId)
+
+POST   /api/v1/entitlements                   Grant a learner a topic's paid lessons
+GET    /api/v1/entitlements?learnerId=        A learner's grants (?topicId, ?status)
+POST   /api/v1/entitlements/check             May this learner launch this lesson?
+DELETE /api/v1/entitlements/:id               Revoke a grant
 
 POST   /api/v1/courses/:id/attempts           Start or resume a learner attempt
 GET    /api/v1/attempts/:id                   Attempt state (objectives, interactions)
@@ -239,10 +245,31 @@ curl -X POST $ENGINE/api/v1/chapters/$CHAPTER/lessons -H "X-API-Key: $KEY" \
   item there and renumbers its siblings; past-the-end positions append.
   `PATCH /lessons/:id` with `chapterId` moves a lesson to another chapter.
 - **Access tier** (`free` / `paid`) defaults to the demo rule: the first lesson
-  of the first chapter is `free`, every other lesson `paid`. It is only a label
-  for now — launches are not gated yet.
+  of the first chapter is `free`, every other lesson `paid`.
 - A course used by any lesson can't be deleted (`409 course_in_use`); remove
   the lessons first.
+
+### Entitlements (paid lessons)
+
+`paid` lessons open only for learners holding an active entitlement for the
+topic. The engine takes no payments: your checkout (Stripe, a coupon, an admin
+screen…) grants and revokes entitlements, and the engine enforces them.
+
+```bash
+curl -X POST $ENGINE/api/v1/entitlements -H "X-API-Key: $KEY" -H "content-type: application/json" \
+  -d "{\"learnerId\":\"u-42\",\"topicId\":\"$TOPIC\",\"source\":\"stripe\",\"expiresAt\":\"2027-11-01T00:00:00Z\"}"
+curl "$ENGINE/api/v1/topics/$TOPIC/outline?learnerId=u-42" -H "X-API-Key: $KEY"   # per-lesson `locked`
+curl -X POST $ENGINE/api/v1/courses/$COURSE/attempts -H "X-API-Key: $KEY" \
+  -H "content-type: application/json" -d "{\"learnerId\":\"u-42\",\"lessonId\":\"$LESSON\"}"
+```
+
+- Pass `lessonId` when starting an attempt to enforce the gate: a paid lesson
+  without an entitlement is `403 locked` (with `details.lessonId` / `topicId`).
+  Launching a course without `lessonId` is not gated.
+- `POST /entitlements/check` answers the same question without starting
+  anything (`allowed`, `reason`: `free` / `entitled` / `no_entitlement`).
+- A grant past its `expiresAt` reports `expired`; `DELETE /entitlements/:id`
+  marks it `revoked`. Attempts already running are not interrupted.
 
 ### xAPI attachments
 
@@ -317,7 +344,7 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 `course.passed`, `course.failed`, `score.updated` (SCORM attempts — each fires on
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
-`certificate.issued`, `certificate.revoked`; `course.version.published`,
+`certificate.issued`, `certificate.revoked`; `entitlement.granted`, `entitlement.revoked`; `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -641,7 +668,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Plugin system (`plugins: [analyticsPlugin(), …]`, routes under `/plugins/:name`, `PLUGINS` env for built-ins)
 - [ ] `certificatePlugin()` — certificates are still built in, toggled by `CERTIFICATES_ENABLED`
 - [x] Course hierarchy: Topic → Chapter → Lesson authoring with ordering and access tiers
-- [ ] Entitlements + paid-lesson gating, chapter quizzes and final exams
+- [x] Entitlements + paid-lesson gating (`403 locked`, learner outline)
+- [ ] Chapter quizzes and final exams
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
