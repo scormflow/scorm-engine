@@ -137,6 +137,8 @@ describe('entitlements', () => {
     expect(mismatch.statusCode).toBe(400);
     expect(mismatch.json().code).toBe('invalid_request');
     expect((await launch('course_intro', 'missing')).json()).toMatchObject({ code: 'lesson_not_found' });
+    const notString = await send('POST', '/courses/course_deep/attempts', { learnerId: 'learner-1', lessonId: {} });
+    expect(notString.statusCode).toBe(400);
   });
 
   it('validates grants', async () => {

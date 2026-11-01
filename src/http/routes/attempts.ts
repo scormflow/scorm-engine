@@ -74,6 +74,9 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
         if (!learnerId) {
           return reply.code(400).send({ code: 'invalid_request', message: 'learnerId is required' });
         }
+        if (body.lessonId !== undefined && (typeof body.lessonId !== 'string' || body.lessonId === '')) {
+          return reply.code(400).send({ code: 'invalid_request', message: 'lessonId must be a non-empty string' });
+        }
 
         try {
           if (body.lessonId !== undefined) {
