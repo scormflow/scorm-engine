@@ -147,6 +147,16 @@ tags:
       grants and revokes entitlements (after a purchase, coupon, admin grant…)
       and subscribes to `entitlement.granted` / `entitlement.revoked`. Starting
       an attempt with a `lessonId` enforces the gate (`403 locked`).
+  - name: Exams
+    description: |
+      Chapter quizzes and topic final exams graded by the engine. Questions are
+      single-choice, multiple-choice, true/false or short-answer, each worth
+      `points` (default 1) and marked all-or-nothing; short answers match an
+      accepted answer ignoring case and extra whitespace. The score is the
+      percentage of points earned, and an attempt passes at `passingScore` or
+      above. Exams are `paid` by default, so submitting needs an active
+      entitlement for the topic (`403 locked`). Each submission emits
+      `exam.passed` or `exam.failed`.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -1186,6 +1196,160 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Entitlement' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /exams:
+    get:
+      tags: [Exams]
+      summary: List a topic's exams, without answers
+      parameters:
+        - name: topicId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The topic's chapter quizzes and final exam
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Exam' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Exams]
+      summary: Attach a quiz to a chapter or a final exam to a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExamInput' }
+      responses:
+        '201':
+          description: The exam, with answers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Exam' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The chapter already has a quiz or the topic a final exam (`exam_exists`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /exams/{examId}:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [Exams]
+      summary: Get an exam
+      parameters:
+        - name: includeAnswers
+          in: query
+          description: '`true` to include each question''s `answer`, for authoring.'
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The exam
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Exam' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Exams]
+      summary: Update an exam
+      description: Past attempts keep the score and per-question results they were graded with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExamPatch' }
+      responses:
+        '200':
+          description: The updated exam, with answers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Exam' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Exams]
+      summary: Delete an exam and its attempts
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /exams/{examId}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [Exams]
+      summary: List graded attempts, newest first
+      parameters:
+        - name: learnerId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Up to 100 attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ExamAttempt' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Exams]
+      summary: Submit answers and get them graded
+      description: Emits `exam.passed` or `exam.failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learnerId, answers]
+              properties:
+                learnerId: { type: string, minLength: 1, maxLength: 255 }
+                answers:
+                  type: object
+                  description: |
+                    Question id → answer: an option id (single-choice), a list of
+                    option ids (multiple-choice), a boolean (true/false) or text
+                    (short-answer). Missing or `null` answers score 0.
+                  additionalProperties:
+                    oneOf:
+                      - { type: string }
+                      - { type: array, items: { type: string } }
+                      - { type: boolean }
+                      - { type: 'null' }
+      responses:
+        '201':
+          description: The graded attempt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExamAttempt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: The exam is `paid` and the learner has no active entitlement for its topic (`locked`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExamLockedError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The learner has used all `maxAttempts` (`max_attempts_reached`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /courses/{courseId}/attempts:
     parameters:
@@ -3013,6 +3177,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ExamId:
+      name: examId
+      in: path
+      required: true
+      schema: { type: string }
     AttemptId:
       name: attemptId
       in: path
@@ -4192,6 +4361,126 @@ components:
                 lessonId: { type: string }
                 topicId: { type: string }
 
+    # ── Exams ────────────────────────────────────────────────────────────
+    ChoiceOption:
+      type: object
+      required: [id, text]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        text: { type: string, minLength: 1, maxLength: 500 }
+    Question:
+      type: object
+      required: [id, type, prompt]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, description: Unique within the exam. }
+        type: { type: string, enum: [single_choice, multiple_choice, true_false, short_answer] }
+        prompt: { type: string, minLength: 1, maxLength: 2000 }
+        points: { type: integer, minimum: 1, maximum: 100, default: 1 }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 20
+          description: Required for single- and multiple-choice questions.
+          items: { $ref: '#/components/schemas/ChoiceOption' }
+        answer:
+          description: |
+            The correct answer: an option id (single-choice), the exact set of
+            option ids (multiple-choice), a boolean (true/false) or 1–20 accepted
+            answers (short-answer). Required on input; returned only to authors.
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
+            - { type: boolean }
+    ExamInput:
+      type: object
+      required: [scope, parentId, title, questions, passingScore]
+      properties:
+        scope: { type: string, enum: [chapter, topic] }
+        parentId: { type: string, description: The chapter or topic id. }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/Question' }
+        passingScore: { type: number, minimum: 0, maximum: 100 }
+        maxAttempts:
+          type: [integer, 'null']
+          minimum: 1
+          description: Submissions allowed per learner; omit or `null` for unlimited.
+        timeLimitMinutes:
+          type: [integer, 'null']
+          minimum: 1
+          description: For the learner's UI; the engine does not time submissions.
+        accessTier: { $ref: '#/components/schemas/AccessTier', default: paid }
+    ExamPatch:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/Question' }
+        passingScore: { type: number, minimum: 0, maximum: 100 }
+        maxAttempts: { type: [integer, 'null'], minimum: 1 }
+        timeLimitMinutes: { type: [integer, 'null'], minimum: 1 }
+        accessTier: { $ref: '#/components/schemas/AccessTier' }
+    Exam:
+      type: object
+      required:
+        [id, scope, topicId, chapterId, title, questions, passingScore, maxAttempts, timeLimitMinutes,
+         accessTier, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [chapter, topic] }
+        topicId: { type: string }
+        chapterId: { type: [string, 'null'], description: Set for a chapter quiz. }
+        title: { type: string }
+        questions:
+          type: array
+          items: { $ref: '#/components/schemas/Question' }
+        passingScore: { type: number }
+        maxAttempts: { type: [integer, 'null'] }
+        timeLimitMinutes: { type: [integer, 'null'] }
+        accessTier: { $ref: '#/components/schemas/AccessTier' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    QuestionResult:
+      type: object
+      required: [questionId, correct, points, earned]
+      properties:
+        questionId: { type: string }
+        correct: { type: boolean }
+        points: { type: integer }
+        earned: { type: integer }
+    ExamAttempt:
+      type: object
+      required: [id, examId, learnerId, number, score, passed, results, submittedAt]
+      properties:
+        id: { type: string }
+        examId: { type: string }
+        learnerId: { type: string }
+        number: { type: integer, minimum: 1, description: The learner's 1-based submission count for the exam. }
+        score: { type: number, minimum: 0, maximum: 100, description: Percentage of points earned. }
+        passed: { type: boolean }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/QuestionResult' }
+        submittedAt: { type: string, format: date-time }
+    ExamLockedError:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [details]
+          properties:
+            details:
+              type: object
+              required: [examId, topicId]
+              properties:
+                examId: { type: string }
+                topicId: { type: string }
+
     # ── Certificates ─────────────────────────────────────────────────────
     Certificate:
       type: object
@@ -4497,6 +4786,8 @@ components:
         - certificate.revoked
         - entitlement.granted
         - entitlement.revoked
+        - exam.passed
+        - exam.failed
         - cmi5.session.terminated
         - cmi5.session.abandoned
         - cmi5.au.waived

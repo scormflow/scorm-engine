@@ -86,6 +86,14 @@ GET    /api/v1/entitlements?learnerId=        A learner's grants (?topicId, ?sta
 POST   /api/v1/entitlements/check             May this learner launch this lesson?
 DELETE /api/v1/entitlements/:id               Revoke a grant
 
+POST   /api/v1/exams                          Attach a quiz to a chapter or a final exam to a topic
+GET    /api/v1/exams?topicId=                 A topic's exams
+GET    /api/v1/exams/:id                      Questions without answers (?includeAnswers=true)
+PATCH  /api/v1/exams/:id                      Edit questions, passing score, attempt limit, tier
+DELETE /api/v1/exams/:id                      Delete an exam and its attempts
+POST   /api/v1/exams/:id/attempts             Submit answers → graded attempt
+GET    /api/v1/exams/:id/attempts             Graded attempts, newest first (?learnerId)
+
 POST   /api/v1/courses/:id/attempts           Start or resume a learner attempt
 GET    /api/v1/attempts/:id                   Attempt state (objectives, interactions)
 GET    /api/v1/attempts/:id/runtime           Rehydrate CMI for a (re)launched SCO
@@ -271,6 +279,30 @@ curl -X POST $ENGINE/api/v1/courses/$COURSE/attempts -H "X-API-Key: $KEY" \
 - A grant past its `expiresAt` reports `expired`; `DELETE /entitlements/:id`
   marks it `revoked`. Attempts already running are not interrupted.
 
+### Exams
+
+A chapter can have one quiz and a topic one final exam, graded by the engine
+rather than by a SCORM package. Questions are `single_choice`,
+`multiple_choice`, `true_false` or `short_answer`; each is worth `points`
+(default 1) and is all-or-nothing.
+
+```bash
+curl -X POST $ENGINE/api/v1/exams -H "X-API-Key: $KEY" -H "content-type: application/json" -d "{
+  \"scope\":\"topic\",\"parentId\":\"$TOPIC\",\"title\":\"Final exam\",\"passingScore\":80,\"maxAttempts\":3,
+  \"questions\":[{\"id\":\"q1\",\"type\":\"true_false\",\"prompt\":\"Passwords may be shared.\",\"answer\":false},
+               {\"id\":\"q2\",\"type\":\"short_answer\",\"prompt\":\"Name the EU regulation.\",\"answer\":[\"GDPR\"]}]}"
+curl -X POST $ENGINE/api/v1/exams/$EXAM/attempts -H "X-API-Key: $KEY" -H "content-type: application/json" \
+  -d '{"learnerId":"u-42","answers":{"q1":false,"q2":"gdpr"}}'   # → { number, score: 100, passed: true, results }
+```
+
+- `GET /exams/:id` leaves out the answers unless `?includeAnswers=true`.
+- Short answers match an accepted answer ignoring case and extra whitespace.
+  The score is the percentage of points earned; `passed` is `score >= passingScore`.
+- Exams are `paid` unless created with `"accessTier":"free"`, so submitting
+  needs an active entitlement (`403 locked`, `details.examId` / `topicId`).
+- After `maxAttempts` submissions a learner gets `409 max_attempts_reached`.
+  `timeLimitMinutes` is for your UI; the engine doesn't time submissions.
+
 ### xAPI attachments
 
 Send statements with attachment bodies as `multipart/mixed`: the statement JSON
@@ -344,7 +376,8 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 `course.passed`, `course.failed`, `score.updated` (SCORM attempts — each fires on
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
-`certificate.issued`, `certificate.revoked`; `entitlement.granted`, `entitlement.revoked`; `course.version.published`,
+`certificate.issued`, `certificate.revoked`; `entitlement.granted`, `entitlement.revoked`;
+`exam.passed`, `exam.failed` (each graded exam submission); `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -669,7 +702,8 @@ Checkboxes reflect the actual state of `main`.
 - [ ] `certificatePlugin()` — certificates are still built in, toggled by `CERTIFICATES_ENABLED`
 - [x] Course hierarchy: Topic → Chapter → Lesson authoring with ordering and access tiers
 - [x] Entitlements + paid-lesson gating (`403 locked`, learner outline)
-- [ ] Chapter quizzes and final exams
+- [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed`)
+- [ ] Exams delivered as their own SCORM package; topic completion (lessons + final exam) and its certificate
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
