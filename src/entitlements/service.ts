@@ -151,6 +151,8 @@ export function createEntitlementService(deps: EntitlementDeps) {
 
     access,
 
+    activeGrant,
+
     async check(tenantId: string, body: Body): Promise<LessonAccess> {
       const learnerId = readLearnerId(body?.learnerId);
       return access(tenantId, learnerId, readRequired(body?.lessonId, 'lessonId'));

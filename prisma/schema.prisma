@@ -32,6 +32,8 @@ model Tenant {
   replayEvents      ReplayEvent[]
   topics            Topic[]
   entitlements      Entitlement[]
+  exams             Exam[]
+  examAttempts      ExamAttempt[]
 }
 
 model ApiKey {
@@ -164,6 +166,7 @@ model Topic {
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chapters     Chapter[]
   entitlements Entitlement[]
+  exams        Exam[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
@@ -182,6 +185,7 @@ model Chapter {
 
   topic   Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
   lessons Lesson[]
+  exam    Exam?
 
   @@index([topicId, position])
 }
@@ -234,6 +238,59 @@ model Entitlement {
 
   @@index([tenantId, learnerId])
   @@index([topicId])
+}
+
+/// A chapter quiz (`chapterId` set) or a topic's final exam (`chapterId`
+/// null), graded by the engine. A topic and each chapter have at most one.
+model Exam {
+  id               String     @id @default(cuid())
+  tenantId         String
+  topicId          String
+  chapterId        String?    @unique
+  title            String
+  /// Question list including the correct answers; see `src/exams/grading.ts`.
+  questions        Json
+  /// Minimum score, 0–100, to pass.
+  passingScore     Float
+  /// Submissions allowed per learner; null for unlimited.
+  maxAttempts      Int?
+  /// Shown to the learner; the engine does not time submissions.
+  timeLimitMinutes Int?
+  /// `PAID` exams need an active entitlement for the topic.
+  accessTier       AccessTier
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  topic    Topic         @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  chapter  Chapter?      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  attempts ExamAttempt[]
+
+  @@index([tenantId])
+  @@index([topicId])
+}
+
+/// One graded submission. `results` keeps the per-question outcome, so
+/// editing the exam later doesn't change past scores.
+model ExamAttempt {
+  id          String   @id @default(cuid())
+  tenantId    String
+  examId      String
+  learnerId   String
+  /// 1-based count of this learner's submissions for the exam.
+  number      Int
+  answers     Json
+  results     Json
+  /// Percentage of points earned, 0–100.
+  score       Float
+  passed      Boolean
+  submittedAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  exam   Exam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, learnerId, number])
+  @@index([tenantId, learnerId])
 }
 
 model Learner {

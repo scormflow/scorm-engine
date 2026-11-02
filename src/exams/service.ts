@@ -1,0 +1,326 @@
+import type { AccessTier, Exam, ExamAttempt, Prisma, PrismaClient } from '@prisma/client';
+
+import { createEntitlementService } from '../entitlements/index.js';
+import type { EventSink } from '../webhooks/events.js';
+import {
+  grade,
+  QuestionError,
+  readAnswers,
+  readQuestions,
+  withoutAnswers,
+  type Question,
+  type QuestionPaper,
+  type QuestionResult,
+} from './grading.js';
+
+/**
+ * Chapter quizzes and topic final exams graded by the engine itself, as
+ * opposed to a score a SCORM package reports about itself.
+ */
+
+export class ExamError extends Error {
+  constructor(
+    public readonly status: 400 | 403 | 404 | 409,
+    public readonly code: string,
+    message: string,
+    public readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'ExamError';
+  }
+}
+
+export interface ExamDeps {
+  prisma: PrismaClient;
+  events?: EventSink | undefined;
+}
+
+export type ExamScope = 'chapter' | 'topic';
+
+export interface ExamView {
+  id: string;
+  scope: ExamScope;
+  topicId: string;
+  chapterId: string | null;
+  title: string;
+  /** Without the correct answers unless the caller asked for them. */
+  questions: Array<Question | QuestionPaper>;
+  passingScore: number;
+  maxAttempts: number | null;
+  timeLimitMinutes: number | null;
+  accessTier: 'free' | 'paid';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExamAttemptView {
+  id: string;
+  examId: string;
+  learnerId: string;
+  number: number;
+  score: number;
+  passed: boolean;
+  results: QuestionResult[];
+  submittedAt: string;
+}
+
+type Body = Record<string, unknown> | null | undefined;
+
+const MAX_TITLE = 200;
+const MAX_LEARNER_ID = 255;
+
+export function createExamService(deps: ExamDeps) {
+  const { prisma } = deps;
+  const entitlements = createEntitlementService({ prisma });
+
+  async function loadExam(tenantId: string, id: string): Promise<Exam> {
+    const exam = await prisma.exam.findFirst({ where: { id, tenantId } });
+    if (!exam) throw new ExamError(404, 'exam_not_found', 'Exam not found');
+    return exam;
+  }
+
+  /** The exam's topic and chapter, or a 409 when that parent already has one. */
+  async function resolveParent(
+    tenantId: string,
+    scope: ExamScope,
+    parentId: string,
+  ): Promise<{ topicId: string; chapterId: string | null }> {
+    if (scope === 'chapter') {
+      const chapter = await prisma.chapter.findFirst({
+        where: { id: parentId, tenantId },
+        select: { id: true, topicId: true },
+      });
+      if (!chapter) throw new ExamError(404, 'chapter_not_found', 'Chapter not found');
+      if (await prisma.exam.findFirst({ where: { chapterId: chapter.id }, select: { id: true } })) {
+        throw new ExamError(409, 'exam_exists', 'This chapter already has a quiz');
+      }
+      return { topicId: chapter.topicId, chapterId: chapter.id };
+    }
+    const topic = await prisma.topic.findFirst({ where: { id: parentId, tenantId }, select: { id: true } });
+    if (!topic) throw new ExamError(404, 'topic_not_found', 'Topic not found');
+    if (await prisma.exam.findFirst({ where: { topicId: topic.id, chapterId: null }, select: { id: true } })) {
+      throw new ExamError(409, 'exam_exists', 'This topic already has a final exam');
+    }
+    return { topicId: topic.id, chapterId: null };
+  }
+
+  return {
+    async create(tenantId: string, body: Body): Promise<ExamView> {
+      const scope = readScope(body?.scope);
+      const parentId = readRequired(body?.parentId, 'parentId');
+      const title = readTitle(body?.title);
+      const questions = asInvalidRequest(() => readQuestions(body?.questions));
+      const passingScore = readPassingScore(body?.passingScore);
+      const maxAttempts = readOptionalCount(body?.maxAttempts, 'maxAttempts');
+      const timeLimitMinutes = readOptionalCount(body?.timeLimitMinutes, 'timeLimitMinutes');
+      const accessTier = body?.accessTier === undefined ? 'PAID' : readTier(body.accessTier);
+      const parent = await resolveParent(tenantId, scope, parentId);
+
+      const exam = await prisma.exam.create({
+        data: {
+          tenantId,
+          ...parent,
+          title,
+          questions: questions as unknown as Prisma.InputJsonValue,
+          passingScore,
+          maxAttempts,
+          timeLimitMinutes,
+          accessTier,
+        },
+      });
+      return toView(exam, true);
+    },
+
+    async list(tenantId: string, topicId: string | undefined): Promise<{ data: ExamView[] }> {
+      const exams = await prisma.exam.findMany({
+        where: { tenantId, topicId: readRequired(topicId, 'topicId') },
+        orderBy: { createdAt: 'asc' },
+      });
+      return { data: exams.map((exam) => toView(exam, false)) };
+    },
+
+    async get(tenantId: string, id: string, includeAnswers: boolean): Promise<ExamView> {
+      return toView(await loadExam(tenantId, id), includeAnswers);
+    },
+
+    async update(tenantId: string, id: string, body: Body): Promise<ExamView> {
+      const exam = await loadExam(tenantId, id);
+      const data: Prisma.ExamUpdateInput = {};
+      if (body?.title !== undefined) data.title = readTitle(body.title);
+      if (body?.questions !== undefined) {
+        data.questions = asInvalidRequest(() => readQuestions(body.questions)) as unknown as Prisma.InputJsonValue;
+      }
+      if (body?.passingScore !== undefined) data.passingScore = readPassingScore(body.passingScore);
+      if (body?.maxAttempts !== undefined) data.maxAttempts = readOptionalCount(body.maxAttempts, 'maxAttempts');
+      if (body?.timeLimitMinutes !== undefined) {
+        data.timeLimitMinutes = readOptionalCount(body.timeLimitMinutes, 'timeLimitMinutes');
+      }
+      if (body?.accessTier !== undefined) data.accessTier = readTier(body.accessTier);
+      return toView(await prisma.exam.update({ where: { id: exam.id }, data }), true);
+    },
+
+    async remove(tenantId: string, id: string): Promise<void> {
+      const exam = await loadExam(tenantId, id);
+      await prisma.exam.delete({ where: { id: exam.id } });
+    },
+
+    async submit(tenantId: string, id: string, body: Body): Promise<ExamAttemptView> {
+      const learnerId = readLearnerId(body?.learnerId);
+      const exam = await loadExam(tenantId, id);
+      const questions = exam.questions as unknown as Question[];
+      const answers = asInvalidRequest(() => readAnswers(questions, body?.answers));
+
+      if (exam.accessTier === 'PAID' && !(await entitlements.activeGrant(tenantId, learnerId, exam.topicId))) {
+        throw new ExamError(403, 'locked', 'This exam needs an active entitlement for its topic', {
+          examId: exam.id,
+          topicId: exam.topicId,
+        });
+      }
+
+      const { score, results } = grade(questions, answers);
+      const passed = score >= exam.passingScore;
+      const attempt = await prisma.$transaction(async (tx) => {
+        const previous = await tx.examAttempt.count({ where: { examId: exam.id, learnerId } });
+        if (exam.maxAttempts !== null && previous >= exam.maxAttempts) {
+          throw new ExamError(409, 'max_attempts_reached', `This exam allows ${exam.maxAttempts} attempt(s)`, {
+            examId: exam.id,
+            maxAttempts: exam.maxAttempts,
+          });
+        }
+        return tx.examAttempt.create({
+          data: {
+            tenantId,
+            examId: exam.id,
+            learnerId,
+            number: previous + 1,
+            answers: answers as Prisma.InputJsonValue,
+            results: results as unknown as Prisma.InputJsonValue,
+            score,
+            passed,
+          },
+        });
+      });
+
+      const view = toAttemptView(attempt);
+      deps.events?.emit(tenantId, passed ? 'exam.passed' : 'exam.failed', {
+        examAttemptId: view.id,
+        examId: exam.id,
+        scope: exam.chapterId ? 'chapter' : 'topic',
+        topicId: exam.topicId,
+        chapterId: exam.chapterId,
+        learnerId,
+        number: view.number,
+        score,
+        passingScore: exam.passingScore,
+        passed,
+        submittedAt: view.submittedAt,
+      });
+      return view;
+    },
+
+    async listAttempts(
+      tenantId: string,
+      id: string,
+      learnerId: string | undefined,
+    ): Promise<{ data: ExamAttemptView[] }> {
+      const exam = await loadExam(tenantId, id);
+      const attempts = await prisma.examAttempt.findMany({
+        where: { examId: exam.id, ...(learnerId ? { learnerId } : {}) },
+        orderBy: { submittedAt: 'desc' },
+        take: 100,
+      });
+      return { data: attempts.map(toAttemptView) };
+    },
+  };
+}
+
+export type ExamService = ReturnType<typeof createExamService>;
+
+function asInvalidRequest<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (err) {
+    if (err instanceof QuestionError) throw new ExamError(400, 'invalid_request', err.message);
+    throw err;
+  }
+}
+
+function readScope(value: unknown): ExamScope {
+  if (value === 'chapter' || value === 'topic') return value;
+  throw new ExamError(400, 'invalid_request', 'scope must be "chapter" or "topic"');
+}
+
+function readRequired(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value === '') {
+    throw new ExamError(400, 'invalid_request', `${field} is required`);
+  }
+  return value;
+}
+
+function readTitle(value: unknown): string {
+  const title = typeof value === 'string' ? value.trim() : '';
+  if (!title || title.length > MAX_TITLE) {
+    throw new ExamError(400, 'invalid_request', `title must be 1–${MAX_TITLE} characters`);
+  }
+  return title;
+}
+
+function readLearnerId(value: unknown): string {
+  const learnerId = typeof value === 'string' ? value.trim() : '';
+  if (!learnerId || learnerId.length > MAX_LEARNER_ID) {
+    throw new ExamError(400, 'invalid_request', `learnerId must be 1–${MAX_LEARNER_ID} characters`);
+  }
+  return learnerId;
+}
+
+function readPassingScore(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+    throw new ExamError(400, 'invalid_request', 'passingScore must be a number from 0 to 100');
+  }
+  return value;
+}
+
+function readOptionalCount(value: unknown, field: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new ExamError(400, 'invalid_request', `${field} must be a positive integer or null`);
+  }
+  return value;
+}
+
+function readTier(value: unknown): AccessTier {
+  if (value === 'free') return 'FREE';
+  if (value === 'paid') return 'PAID';
+  throw new ExamError(400, 'invalid_request', 'accessTier must be "free" or "paid"');
+}
+
+function toView(exam: Exam, includeAnswers: boolean): ExamView {
+  const questions = exam.questions as unknown as Question[];
+  return {
+    id: exam.id,
+    scope: exam.chapterId ? 'chapter' : 'topic',
+    topicId: exam.topicId,
+    chapterId: exam.chapterId,
+    title: exam.title,
+    questions: includeAnswers ? questions : questions.map(withoutAnswers),
+    passingScore: exam.passingScore,
+    maxAttempts: exam.maxAttempts,
+    timeLimitMinutes: exam.timeLimitMinutes,
+    accessTier: exam.accessTier === 'FREE' ? 'free' : 'paid',
+    createdAt: exam.createdAt.toISOString(),
+    updatedAt: exam.updatedAt.toISOString(),
+  };
+}
+
+function toAttemptView(attempt: ExamAttempt): ExamAttemptView {
+  return {
+    id: attempt.id,
+    examId: attempt.examId,
+    learnerId: attempt.learnerId,
+    number: attempt.number,
+    score: attempt.score,
+    passed: attempt.passed,
+    results: attempt.results as unknown as QuestionResult[],
+    submittedAt: attempt.submittedAt.toISOString(),
+  };
+}

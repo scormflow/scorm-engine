@@ -29,6 +29,8 @@ export interface MemoryDb {
     chapters: Row[];
     lessons: Row[];
     entitlements: Row[];
+    exams: Row[];
+    examAttempts: Row[];
   };
 }
 
@@ -57,6 +59,8 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     chapters: [],
     lessons: [],
     entitlements: [],
+    exams: [],
+    examAttempts: [],
   };
 
   // Relations each model can expand through select/include.
@@ -188,6 +192,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
         if (model === 'course') cascadeCourse(row.id);
         if (model === 'topic') cascadeTopic(row.id);
         if (model === 'chapter') cascadeChapter(row.id);
+        if (model === 'exam') cascadeExam(row.id);
         return row;
       },
       deleteMany: async (args: any = {}) => {
@@ -208,10 +213,18 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     for (const chapter of tables.chapters.filter((c) => c.topicId === topicId)) cascadeChapter(chapter.id);
     keep(tables.chapters, (c) => c.topicId === topicId);
     keep(tables.entitlements, (e) => e.topicId === topicId);
+    for (const exam of tables.exams.filter((e) => e.topicId === topicId)) cascadeExam(exam.id);
+    keep(tables.exams, (e) => e.topicId === topicId);
   }
 
   function cascadeChapter(chapterId: string) {
     keep(tables.lessons, (l) => l.chapterId === chapterId);
+    for (const exam of tables.exams.filter((e) => e.chapterId === chapterId)) cascadeExam(exam.id);
+    keep(tables.exams, (e) => e.chapterId === chapterId);
+  }
+
+  function cascadeExam(examId: string) {
+    keep(tables.examAttempts, (a) => a.examId === examId);
   }
 
   function cascadeCourse(courseId: string) {
@@ -326,6 +339,15 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       revokedAt: null,
       grantedAt: now(),
     })),
+    exam: table('exam', tables.exams, () => ({
+      id: randomUUID(),
+      chapterId: null,
+      maxAttempts: null,
+      timeLimitMinutes: null,
+      createdAt: now(),
+      updatedAt: now(),
+    })),
+    examAttempt: table('examAttempt', tables.examAttempts, () => ({ id: randomUUID(), submittedAt: now() })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);
 
