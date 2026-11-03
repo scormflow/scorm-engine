@@ -9,6 +9,7 @@ import {
   startOrResumeAttempt,
   syncCommits,
   type CertificateHook,
+  type CompletionHook,
   type QueuedCommit,
   type ValidationMode,
 } from '../../tracking/index.js';
@@ -23,6 +24,8 @@ export interface AttemptsRouteDeps {
   validationMode?: ValidationMode;
   /** Issues completion certificates; certificates are off when omitted. */
   certificates?: CertificateHook | undefined;
+  /** Told when an attempt completes, to finish lessons, chapters and topics. */
+  completions?: CompletionHook | undefined;
 }
 
 interface StartBody {
@@ -149,6 +152,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               seq: queued.seq,
               recordedAt: queued.recordedAt,
               certificates: deps.certificates,
+              completions: deps.completions,
             },
             prisma,
           );
@@ -201,6 +205,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               mode: validationMode,
               events: deps.events,
               certificates: deps.certificates,
+              completions: deps.completions,
             },
             prisma,
           );

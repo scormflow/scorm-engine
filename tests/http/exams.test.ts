@@ -97,7 +97,7 @@ describe('exams', () => {
       ['exam.failed', 1],
       ['exam.passed', 2],
     ]);
-    expect(events.at(-1)!.data).toMatchObject({
+    expect(events.filter((e) => e.type === 'exam.passed').at(-1)!.data).toMatchObject({
       examId: quiz.id,
       scope: 'chapter',
       topicId,

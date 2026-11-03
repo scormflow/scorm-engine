@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
 import type { PrismaClient } from '../../db/client.js';
-import { createTopicService, TopicError } from '../../topics/index.js';
+import { createTopicService, TopicError, type TopicCompletionService } from '../../topics/index.js';
 
 export interface TopicRouteDeps {
   prisma: PrismaClient;
+  completions: TopicCompletionService;
 }
 
 type IdRoute = { Params: { id: string }; Body: Record<string, unknown> | undefined };
@@ -41,6 +42,12 @@ export function topicRoutes(deps: TopicRouteDeps): FastifyPluginAsync {
       await topics.remove(req.tenantId, req.params.id);
       return reply.code(204).send();
     });
+
+    app.get<{ Params: { id: string }; Querystring: { learnerId?: string } }>(
+      '/topics/:id/progress',
+      auth,
+      async (req) => deps.completions.progress(req.tenantId, req.params.id, req.query.learnerId),
+    );
 
     app.post<IdRoute>('/topics/:id/chapters', auth, async (req, reply) => {
       reply.code(201);

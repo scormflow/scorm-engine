@@ -24,6 +24,7 @@ import { topicRoutes } from './routes/topics.js';
 import { entitlementRoutes } from './routes/entitlements.js';
 import { examRoutes } from './routes/exams.js';
 import { CertificateIssuer } from '../certificates/index.js';
+import { createTopicCompletionService } from '../topics/index.js';
 import { AiService, KeyVault, parseMasterKey } from '../ai/index.js';
 import { aiRoutes } from './routes/ai.js';
 import { ReplayService } from '../replay/index.js';
@@ -136,6 +137,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       )
     : undefined;
 
+  const completions = createTopicCompletionService({ prisma, events, certificates, logger: app.log });
+
   const replay = new ReplayService(prisma, {
     captureEnabled: env.REPLAY_CAPTURE_ENABLED,
     maxEventsPerAttempt: env.REPLAY_MAX_EVENTS_PER_ATTEMPT,
@@ -170,14 +173,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       registerHealthRoutes(api, health, { health: '/health', ready: '/ready' });
       await api.register(registerRoutes);
       await api.register(coursesRoutes({ prisma, storage, events }), { prefix: '/courses' });
-      await api.register(topicRoutes({ prisma }));
+      await api.register(topicRoutes({ prisma, completions }));
       await api.register(entitlementRoutes({ prisma, events }));
-      await api.register(examRoutes({ prisma, events }));
+      await api.register(examRoutes({ prisma, events, completions }));
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
-        attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates }),
+        attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates, completions }),
       );
-      if (certificates) await api.register(certificateRoutes({ certificates }));
+      if (certificates) await api.register(certificateRoutes({ certificates, completions }));
       await api.register(replayRoutes({ replay }));
       await api.register(analyticsRoutes({ prisma }), { prefix: '/analytics' });
       if (ai) await api.register(aiRoutes({ ai }), { prefix: '/ai' });

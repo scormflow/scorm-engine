@@ -82,6 +82,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     },
     topic: {
       chapters: (t) => tables.chapters.filter((c) => c.topicId === t.id),
+      exams: (t) => tables.exams.filter((e) => e.topicId === t.id),
     },
     chapter: {
       lessons: (c) => tables.lessons.filter((l) => l.chapterId === c.id),
@@ -90,7 +91,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       chapter: (l) => tables.chapters.find((c) => c.id === l.chapterId) ?? null,
     },
   };
-  const relationModel: Record<string, string> = { chapters: 'chapter', lessons: 'lesson' };
+  const relationModel: Record<string, string> = { chapters: 'chapter', lessons: 'lesson', exams: 'exam' };
 
   function project(model: string, row: Row, args: { select?: any; include?: any }): Row {
     const rels = relations[model] ?? {};
@@ -215,6 +216,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     keep(tables.entitlements, (e) => e.topicId === topicId);
     for (const exam of tables.exams.filter((e) => e.topicId === topicId)) cascadeExam(exam.id);
     keep(tables.exams, (e) => e.topicId === topicId);
+    keep(tables.certificates, (c) => c.topicId === topicId);
   }
 
   function cascadeChapter(chapterId: string) {

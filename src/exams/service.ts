@@ -1,6 +1,7 @@
 import type { AccessTier, Exam, ExamAttempt, Prisma, PrismaClient } from '@prisma/client';
 
 import { createEntitlementService } from '../entitlements/index.js';
+import type { TopicCompletionService } from '../topics/index.js';
 import type { EventSink } from '../webhooks/events.js';
 import {
   grade,
@@ -33,6 +34,8 @@ export class ExamError extends Error {
 export interface ExamDeps {
   prisma: PrismaClient;
   events?: EventSink | undefined;
+  /** Told about every pass, to finish chapters and topics. Must not throw. */
+  completions?: Pick<TopicCompletionService, 'afterExamPassed'> | undefined;
 }
 
 export type ExamScope = 'chapter' | 'topic';
@@ -215,6 +218,7 @@ export function createExamService(deps: ExamDeps) {
         passed,
         submittedAt: view.submittedAt,
       });
+      if (passed) await deps.completions?.afterExamPassed(tenantId, exam.topicId, learnerId, view.id);
       return view;
     },
 

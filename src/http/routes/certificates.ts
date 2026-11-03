@@ -1,9 +1,11 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 
 import { CertificateError, type CertificateIssuer } from '../../certificates/index.js';
+import { TopicError, type TopicCompletionService } from '../../topics/index.js';
 
 export interface CertificateRouteDeps {
   certificates: CertificateIssuer;
+  completions: TopicCompletionService;
 }
 
 interface PdfQuery {
@@ -18,14 +20,16 @@ interface PdfQuery {
  *    `GET /certificates/verify/:serial` anyone holding the printed code can use;
  *  - `/attempts/:id/certificate…` — the learner-facing view. A browser player
  *    reads it with its attempt token (header, `?token=` or cookie); issuing on
- *    demand needs the API key.
+ *    demand needs the API key;
+ *  - `/topics/:id/certificate…` — a learner's certificate for a completed
+ *    topic, by API key.
  */
 export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsync {
-  const { certificates } = deps;
+  const { certificates, completions } = deps;
 
   return async function (app: FastifyInstance): Promise<void> {
     app.setErrorHandler((err, _req, reply) => {
-      if (err instanceof CertificateError) {
+      if (err instanceof CertificateError || err instanceof TopicError) {
         return reply.code(err.status).send({ code: err.code, message: err.message });
       }
       return reply.send(err);
@@ -35,12 +39,20 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
     const attemptAuth = { preHandler: app.requireAttemptAccess };
 
     app.get<{
-      Querystring: { learnerId?: string; courseId?: string; status?: string; limit?: string; before?: string };
+      Querystring: {
+        learnerId?: string;
+        courseId?: string;
+        topicId?: string;
+        status?: string;
+        limit?: string;
+        before?: string;
+      };
     }>('/certificates', auth, async (req) =>
       certificates.list({
         tenantId: req.tenantId,
         learnerId: req.query.learnerId,
         courseId: req.query.courseId,
+        topicId: req.query.topicId,
         status: req.query.status,
         limit: req.query.limit ? Number(req.query.limit) || undefined : undefined,
         before: req.query.before,
@@ -94,6 +106,21 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
       reply.code(created ? 201 : 200);
       return certificate;
     });
+
+    app.get<{ Params: { id: string; learnerId: string } }>('/topics/:id/certificate/:learnerId', auth, async (req) =>
+      certificates.getForTopic(req.tenantId, req.params.id, req.params.learnerId),
+    );
+
+    app.post<{ Params: { id: string }; Body: { learnerId?: unknown } | undefined }>(
+      '/topics/:id/certificate',
+      auth,
+      async (req, reply) => {
+        const completion = await completions.completion(req.tenantId, req.params.id, req.body?.learnerId);
+        const { certificate, created } = await certificates.issueForTopic(req.tenantId, completion);
+        reply.code(created ? 201 : 200);
+        return certificate;
+      },
+    );
   };
 }
 

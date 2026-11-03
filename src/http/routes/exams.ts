@@ -2,11 +2,13 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 
 import type { PrismaClient } from '../../db/client.js';
 import { createExamService, ExamError } from '../../exams/index.js';
+import type { TopicCompletionService } from '../../topics/index.js';
 import type { EventSink } from '../../webhooks/events.js';
 
 export interface ExamRouteDeps {
   prisma: PrismaClient;
   events?: EventSink | undefined;
+  completions?: TopicCompletionService | undefined;
 }
 
 type Body = Record<string, unknown> | undefined;

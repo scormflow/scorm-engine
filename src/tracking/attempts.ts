@@ -208,11 +208,18 @@ export interface RecordCommitInput {
   recordedAt?: Date | undefined;
   /** Issues the attempt's certificate once it becomes completed and not failed. */
   certificates?: CertificateHook | undefined;
+  /** Told once, when the attempt first becomes completed and not failed. */
+  completions?: CompletionHook | undefined;
 }
 
 /** What the tracking service needs from the certificate engine. Must not throw. */
 export interface CertificateHook {
   issueAfterCommit(tenantId: string, attemptId: string): Promise<void>;
+}
+
+/** What the tracking service needs from topic completion. Must not throw. */
+export interface CompletionHook {
+  afterAttemptCompleted(tenantId: string, attemptId: string): Promise<void>;
 }
 
 export interface RuntimeState {
@@ -432,6 +439,9 @@ export async function recordCommit(
   if (input.certificates && isCertificateEligible(rollup) && (!wasEligible || finished)) {
     await input.certificates.issueAfterCommit(attempt.tenantId, attempt.id);
   }
+  if (input.completions && isCertificateEligible(rollup) && !wasEligible) {
+    await input.completions.afterAttemptCompleted(attempt.tenantId, attempt.id);
+  }
 
   return { suspended };
 }
@@ -461,6 +471,7 @@ export interface ApplyCommitInput {
   /** When the client originally recorded the commit, if it was queued offline. */
   recordedAt?: Date | undefined;
   certificates?: CertificateHook | undefined;
+  completions?: CompletionHook | undefined;
 }
 
 export interface SetValueIssue {
@@ -588,6 +599,7 @@ export async function applyCommit(
       seq: input.seq,
       recordedAt: input.recordedAt,
       certificates: input.certificates,
+      completions: input.completions,
     },
     prisma,
   );
@@ -618,6 +630,7 @@ export interface SyncCommitsInput {
   mode?: ValidationMode | undefined;
   events?: EventSink | undefined;
   certificates?: CertificateHook | undefined;
+  completions?: CompletionHook | undefined;
 }
 
 /**
@@ -681,6 +694,7 @@ export async function syncCommits(
           seq: commit.seq,
           recordedAt: commit.recordedAt,
           certificates: input.certificates,
+          completions: input.completions,
         },
         prisma,
       );
