@@ -129,7 +129,9 @@ tags:
       and not failed, announced as `certificate.issued`. Learner name, course
       title and score are snapshotted at issue time; the PDF is rendered on
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
-      anyone can check at `GET /certificates/verify/{serial}`.
+      anyone can check at `GET /certificates/verify/{serial}`. A learner who
+      completes a topic (see Topics) gets one topic certificate, with the topic
+      title and final exam score and no `attemptId` / `courseId`.
   - name: Topics
     description: |
       Learning paths built from uploaded courses: a topic holds ordered
@@ -138,7 +140,10 @@ tags:
       `position`; sending one moves the item there and renumbers its siblings.
       A lesson's `accessTier` defaults to the demo rule — the first lesson of
       the first chapter is `free`, the rest `paid`. Paid lessons are gated by
-      entitlements (see Entitlements).
+      entitlements (see Entitlements). As learners finish lessons (an attempt
+      on the lesson's course completed and not failed), chapters and whole
+      topics, the engine emits `lesson.completed`, `chapter.completed` and
+      `topic.completed`, each once per learner.
   - name: Entitlements
     description: |
       Freemium gating. A learner may launch a topic's `paid` lessons while they
@@ -1091,6 +1096,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TopicOutline' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /topics/{topicId}/progress:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    get:
+      tags: [Topics]
+      summary: A learner's progress through a topic
+      description: |
+        A lesson is completed once any attempt on its course is completed and
+        not failed; a chapter once its lessons are and its quiz, if any, is
+        passed; the topic once every chapter with content is and its final
+        exam, if any, is passed.
+      parameters:
+        - name: learnerId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicProgress' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /entitlements:
@@ -2690,6 +2720,9 @@ paths:
         - name: courseId
           in: query
           schema: { type: string }
+        - name: topicId
+          in: query
+          schema: { type: string }
         - name: status
           in: query
           schema: { type: string, enum: [valid, revoked] }
@@ -2859,6 +2892,68 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/CertificatePdf' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /topics/{topicId}/certificate/{learnerId}:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+      - name: learnerId
+        in: path
+        required: true
+        description: The learner's id in your system.
+        schema: { type: string }
+    get:
+      tags: [Certificates]
+      summary: The learner's certificate for a completed topic
+      description: The PDF is at the certificate's `pdfUrl`.
+      responses:
+        '200':
+          description: Certificate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Certificate' }
+        '404':
+          description: The learner has no certificate for this topic (yet) — `certificate_not_found`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /topics/{topicId}/certificate:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    post:
+      tags: [Certificates]
+      summary: Issue the learner's topic certificate now
+      description: |
+        For topics completed before certificates were enabled, or whose
+        automatic issue failed. Idempotent: a learner who already has the
+        topic's certificate gets it back with `200`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [learnerId]
+              properties:
+                learnerId: { type: string, maxLength: 255 }
+      responses:
+        '200':
+          description: The learner already had this certificate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Certificate' }
+        '201':
+          description: Issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Certificate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The learner has not completed the topic — `topic_not_completed`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /attempts/{attemptId}/replay/events:
     parameters:
@@ -4481,6 +4576,60 @@ components:
                 examId: { type: string }
                 topicId: { type: string }
 
+    # ── Topic progress ───────────────────────────────────────────────────
+    ExamProgress:
+      type: object
+      required: [examId, passed, score, passedAt]
+      properties:
+        examId: { type: string }
+        passed: { type: boolean }
+        score: { type: [number, 'null'], description: Best passing score; null until passed. }
+        passedAt: { type: [string, 'null'], format: date-time, description: When it was first passed. }
+    LessonProgress:
+      type: object
+      required: [lessonId, courseId, completed, completedAt]
+      properties:
+        lessonId: { type: string }
+        courseId: { type: string }
+        completed: { type: boolean }
+        completedAt: { type: [string, 'null'], format: date-time }
+    ChapterProgress:
+      type: object
+      required: [chapterId, completed, completedAt, quiz, lessons]
+      properties:
+        chapterId: { type: string }
+        completed:
+          type: boolean
+          description: Never true for a chapter with neither lessons nor a quiz.
+        completedAt: { type: [string, 'null'], format: date-time }
+        quiz:
+          oneOf:
+            - $ref: '#/components/schemas/ExamProgress'
+            - type: 'null'
+        lessons:
+          type: array
+          items: { $ref: '#/components/schemas/LessonProgress' }
+    TopicProgress:
+      type: object
+      required: [topicId, learnerId, completed, completedAt, lessonsCompleted, lessonsTotal, finalExam, chapters]
+      properties:
+        topicId: { type: string }
+        learnerId: { type: string }
+        completed: { type: boolean }
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the last requirement was met.
+        lessonsCompleted: { type: integer, minimum: 0 }
+        lessonsTotal: { type: integer, minimum: 0 }
+        finalExam:
+          oneOf:
+            - $ref: '#/components/schemas/ExamProgress'
+            - type: 'null'
+        chapters:
+          type: array
+          items: { $ref: '#/components/schemas/ChapterProgress' }
+
     # ── Certificates ─────────────────────────────────────────────────────
     Certificate:
       type: object
@@ -4490,6 +4639,7 @@ components:
         - status
         - attemptId
         - courseId
+        - topicId
         - learnerId
         - learnerName
         - courseTitle
@@ -4506,8 +4656,9 @@ components:
           description: Public verification code printed on the PDF.
           example: 7KQ2-M9XD-4TPA
         status: { type: string, enum: [valid, revoked] }
-        attemptId: { type: string }
-        courseId: { type: string }
+        attemptId: { type: [string, 'null'], description: Null for a topic certificate. }
+        courseId: { type: [string, 'null'], description: Null for a topic certificate. }
+        topicId: { type: [string, 'null'], description: Set for a topic certificate. }
         learnerId:
           type: [string, 'null']
           description: The learner's id in your system.
@@ -4516,12 +4667,14 @@ components:
           description: As printed — the learner's name at issue time, or their id if they had none.
         courseTitle:
           type: string
-          description: The course title at issue time.
+          description: The course title at issue time, or the topic title for a topic certificate.
         scorePercent:
           type: [number, 'null']
           minimum: 0
           maximum: 100
-          description: Scaled score × 100, else raw within min/max (0–100 by default).
+          description: |
+            Scaled score × 100, else raw within min/max (0–100 by default). For a
+            topic certificate, the final exam's best score, or null without one.
         completedAt: { type: string, format: date-time }
         issuedAt: { type: string, format: date-time }
         revokedAt: { type: [string, 'null'], format: date-time }
@@ -4784,6 +4937,9 @@ components:
         - objective.mastered
         - certificate.issued
         - certificate.revoked
+        - lesson.completed
+        - chapter.completed
+        - topic.completed
         - entitlement.granted
         - entitlement.revoked
         - exam.passed

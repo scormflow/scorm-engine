@@ -80,6 +80,7 @@ POST   /api/v1/chapters/:id/lessons           Add a lesson ({ courseId, accessTi
 PATCH  /api/v1/lessons/:id                    Reorder / retier / move to another chapter
 DELETE /api/v1/lessons/:id                    Remove a lesson (the course stays)
 GET    /api/v1/topics/:id/outline             Learner view: every lesson with `locked` (?learnerId)
+GET    /api/v1/topics/:id/progress?learnerId= Completed lessons, chapters, exams and topic
 
 POST   /api/v1/entitlements                   Grant a learner a topic's paid lessons
 GET    /api/v1/entitlements?learnerId=        A learner's grants (?topicId, ?status)
@@ -158,7 +159,7 @@ GET    /api/v1/events/stream                  Live engine events over SSE (`?typ
 GET    /api/v1/plugins                        Installed plugins
 GET    /api/v1/plugins/analytics/activity     Live per-minute event counts (analytics plugin)
 
-GET    /api/v1/certificates                   List certificates (filter by learner / course / status)
+GET    /api/v1/certificates                   List certificates (filter by learner / course / topic / status)
 GET    /api/v1/certificates/:id               One certificate
 GET    /api/v1/certificates/:id/pdf           The certificate PDF (`?download=1` to save)
 POST   /api/v1/certificates/:id/revoke        Revoke (verification then reports it invalid)
@@ -166,6 +167,8 @@ GET    /api/v1/certificates/verify/:serial    Public check of a printed certific
 GET    /api/v1/attempts/:id/certificate       The attempt's certificate (attempt token OK)
 GET    /api/v1/attempts/:id/certificate/pdf   Its PDF (attempt token via header or `?token=`)
 POST   /api/v1/attempts/:id/certificate       Issue now (idempotent; 409 if not eligible)
+GET    /api/v1/topics/:id/certificate/:learnerId  A learner's certificate for a completed topic
+POST   /api/v1/topics/:id/certificate         Issue it now ({ learnerId }; 409 until completed)
 
 GET    /api/v1/ai/providers                   AI provider configs (keys never returned)
 PUT    /api/v1/ai/providers/:feature          Set provider/model/key for default|insights|summary|recommendations
@@ -303,6 +306,23 @@ curl -X POST $ENGINE/api/v1/exams/$EXAM/attempts -H "X-API-Key: $KEY" -H "conten
 - After `maxAttempts` submissions a learner gets `409 max_attempts_reached`.
   `timeLimitMinutes` is for your UI; the engine doesn't time submissions.
 
+### Topic completion
+
+A lesson is completed once any attempt on its course is completed and not
+failed; a chapter once all its lessons are and its quiz, if any, is passed; a
+topic once every chapter with content is and its final exam, if any, is
+passed. The engine emits `lesson.completed`, `chapter.completed` and
+`topic.completed` the moment each happens, once per learner, and a completed
+topic gets its certificate (see Certificates).
+
+```bash
+curl "$ENGINE/api/v1/topics/$TOPIC/progress?learnerId=u-42" -H "X-API-Key: $KEY"
+# → { completed, completedAt, lessonsCompleted, lessonsTotal, finalExam, chapters: [{ completed, quiz, lessons }] }
+```
+
+Lessons aren't tracked per attempt, so a course used by two lessons completes
+both.
+
 ### xAPI attachments
 
 Send statements with attachment bodies as `multipart/mixed`: the statement JSON
@@ -377,7 +397,8 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`; `entitlement.granted`, `entitlement.revoked`;
-`exam.passed`, `exam.failed` (each graded exam submission); `course.version.published`,
+`exam.passed`, `exam.failed` (each graded exam submission); `lesson.completed`,
+`chapter.completed`, `topic.completed` (once per learner); `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -485,6 +506,12 @@ printed, plus whether it has been revoked; set `CERTIFICATE_VERIFY_BASE_URL` to
 your own verification page to have its link (`<base>/<serial>`) printed too.
 A learner-facing page can fetch `/attempts/:id/certificate[/pdf]` with the
 attempt's player token. Turn the feature off with `CERTIFICATES_ENABLED=false`.
+
+A learner who completes a topic also gets one topic certificate, printed with
+the topic title and the final exam's best score; it has a `topicId` and no
+`attemptId` / `courseId`. Read it with `GET /topics/:id/certificate/:learnerId`,
+and issue it after the fact with `POST /topics/:id/certificate` (`{ learnerId }`,
+`409 topic_not_completed` until the topic is done).
 
 ### AI analytics (bring your own AI)
 
@@ -703,7 +730,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Course hierarchy: Topic → Chapter → Lesson authoring with ordering and access tiers
 - [x] Entitlements + paid-lesson gating (`403 locked`, learner outline)
 - [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed`)
-- [ ] Exams delivered as their own SCORM package; topic completion (lessons + final exam) and its certificate
+- [x] Topic completion (lessons + exams), `lesson/chapter/topic.completed` and the topic certificate
+- [ ] Exams delivered as their own SCORM package
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
