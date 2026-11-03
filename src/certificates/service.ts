@@ -12,6 +12,9 @@ import { renderCertificatePdf } from './pdf.js';
  * with `success_status` other than `failed`). The tracking service asks the
  * {@link CertificateIssuer} to issue one whenever an attempt reaches that
  * state; issuing is idempotent, so each attempt gets exactly one.
+ *
+ * A completed topic (every lesson done and its exams passed) earns its own
+ * certificate, one per learner, carrying the topic title and final exam score.
  */
 
 export class CertificateError extends Error {
@@ -44,11 +47,16 @@ export interface CertificateView {
   id: string;
   serial: string;
   status: 'valid' | 'revoked';
-  attemptId: string;
-  courseId: string;
+  /** Null for a topic certificate. */
+  attemptId: string | null;
+  /** Null for a topic certificate. */
+  courseId: string | null;
+  /** Set for a topic certificate, null for an attempt's. */
+  topicId: string | null;
   /** The learner's id in the calling system (as passed to `POST /courses/:id/attempts`). */
   learnerId: string | null;
   learnerName: string;
+  /** The course title, or the topic title for a topic certificate. */
   courseTitle: string;
   scorePercent: number | null;
   completedAt: string;
@@ -79,8 +87,9 @@ export function serializeCertificate(row: CertificateWithLearner): CertificateVi
     id: row.id,
     serial: row.serial,
     status: row.revokedAt ? 'revoked' : 'valid',
-    attemptId: row.attemptId,
-    courseId: row.courseId,
+    attemptId: row.attemptId ?? null,
+    courseId: row.courseId ?? null,
+    topicId: row.topicId ?? null,
     learnerId: row.learner?.externalId ?? null,
     learnerName: row.learnerName,
     courseTitle: row.courseTitle,
@@ -145,8 +154,19 @@ function clampPercent(n: number): number {
 
 export interface IssueResult {
   certificate: CertificateView;
-  /** False when the attempt already had a certificate. */
+  /** False when the attempt (or the learner's topic) already had a certificate. */
   created: boolean;
+}
+
+/** What a topic certificate is issued from; see `src/topics/completion.ts`. */
+export interface TopicCompletion {
+  topicId: string;
+  topicTitle: string;
+  /** The learner's id in the calling system. */
+  learnerId: string;
+  /** The final exam's score, or null when the topic has none. */
+  scorePercent: number | null;
+  completedAt: Date;
 }
 
 /**
@@ -206,10 +226,51 @@ export class CertificateIssuer {
     return serializeCertificate(await this.find(tenantId, { attemptId }));
   }
 
+  /** Issue the learner's certificate for a completed topic; idempotent per (topic, learner). */
+  async issueForTopic(tenantId: string, completion: TopicCompletion): Promise<IssueResult> {
+    const learner = await this.prisma.learner.upsert({
+      where: { tenantId_externalId: { tenantId, externalId: completion.learnerId } },
+      create: { tenantId, externalId: completion.learnerId },
+      update: {},
+      select: { id: true, externalId: true, name: true },
+    });
+    const findExisting = () =>
+      this.prisma.certificate.findFirst({
+        where: { tenantId, topicId: completion.topicId, learnerId: learner.id },
+        include: LEARNER_SELECT,
+      });
+    return this.create(
+      tenantId,
+      {
+        tenantId,
+        attemptId: null,
+        courseId: null,
+        topicId: completion.topicId,
+        learnerId: learner.id,
+        learnerName: learner.name?.trim() || learner.externalId,
+        courseTitle: completion.topicTitle,
+        scorePercent: completion.scorePercent === null ? null : clampPercent(completion.scorePercent),
+        completedAt: completion.completedAt,
+        issuedAt: new Date(),
+      },
+      findExisting,
+    );
+  }
+
+  async getForTopic(tenantId: string, topicId: string, learnerId: string): Promise<CertificateView> {
+    const learner = await this.prisma.learner.findUnique({
+      where: { tenantId_externalId: { tenantId, externalId: learnerId } },
+      select: { id: true },
+    });
+    if (!learner) throw new CertificateError(404, 'certificate_not_found', 'Certificate not found');
+    return serializeCertificate(await this.find(tenantId, { topicId, learnerId: learner.id }));
+  }
+
   async list(input: {
     tenantId: string;
     learnerId?: string | undefined;
     courseId?: string | undefined;
+    topicId?: string | undefined;
     status?: string | undefined;
     limit?: number | undefined;
     before?: string | undefined;
@@ -239,6 +300,7 @@ export class CertificateIssuer {
         tenantId: input.tenantId,
         ...(learnerRowId ? { learnerId: learnerRowId } : {}),
         ...(input.courseId ? { courseId: input.courseId } : {}),
+        ...(input.topicId ? { topicId: input.topicId } : {}),
         ...(input.status === 'valid' ? { revokedAt: null } : {}),
         ...(input.status === 'revoked' ? { revokedAt: { not: null } } : {}),
         ...(before ? { issuedAt: { lt: before } } : {}),
@@ -310,7 +372,7 @@ export class CertificateIssuer {
 
   private async find(
     tenantId: string,
-    where: { id: string } | { attemptId: string },
+    where: { id: string } | { attemptId: string } | { topicId: string; learnerId: string },
   ): Promise<CertificateWithLearner> {
     const row = await this.prisma.certificate.findFirst({
       where: { tenantId, ...where },
@@ -346,27 +408,35 @@ export class CertificateIssuer {
     tenantId: string,
     attempt: NonNullable<Awaited<ReturnType<CertificateIssuer['loadAttempt']>>>,
   ): Promise<IssueResult> {
-    const existing = await this.prisma.certificate.findUnique({
-      where: { attemptId: attempt.id },
-      include: LEARNER_SELECT,
-    });
+    const now = new Date();
+    return this.create(
+      tenantId,
+      {
+        tenantId,
+        attemptId: attempt.id,
+        courseId: attempt.courseId,
+        topicId: null,
+        learnerId: attempt.learnerId,
+        learnerName: attempt.learner?.name?.trim() || attempt.learner?.externalId || 'Learner',
+        courseTitle: attempt.course?.title ?? 'Course',
+        scorePercent: scorePercent(attempt),
+        completedAt: attempt.finishedAt ?? attempt.lastCommitAt ?? now,
+        issuedAt: now,
+      },
+      () => this.prisma.certificate.findUnique({ where: { attemptId: attempt.id }, include: LEARNER_SELECT }),
+    );
+  }
+
+  private async create(
+    tenantId: string,
+    data: Omit<CertificateRow, 'id' | 'serial' | 'revokedAt' | 'revokedReason'>,
+    findExisting: () => Promise<CertificateWithLearner | null>,
+  ): Promise<IssueResult> {
+    const existing = await findExisting();
     if (existing) return { certificate: serializeCertificate(existing), created: false };
 
-    const now = new Date();
-    const data = {
-      tenantId,
-      attemptId: attempt.id,
-      courseId: attempt.courseId,
-      learnerId: attempt.learnerId,
-      learnerName: attempt.learner?.name?.trim() || attempt.learner?.externalId || 'Learner',
-      courseTitle: attempt.course?.title ?? 'Course',
-      scorePercent: scorePercent(attempt),
-      completedAt: attempt.finishedAt ?? attempt.lastCommitAt ?? now,
-      issuedAt: now,
-    };
-
     // A serial collision (60 bits) or a concurrent issue for the same attempt
-    // both surface as a unique violation: re-check the attempt, then retry.
+    // or topic both surface as a unique violation: re-check, then retry.
     for (let tries = 0; ; tries++) {
       try {
         const row = await this.prisma.certificate.create({
@@ -378,10 +448,7 @@ export class CertificateIssuer {
         return { certificate: view, created: true };
       } catch (err) {
         if (!isUniqueViolation(err) || tries >= 3) throw err;
-        const raced = await this.prisma.certificate.findUnique({
-          where: { attemptId: attempt.id },
-          include: LEARNER_SELECT,
-        });
+        const raced = await findExisting();
         if (raced) return { certificate: serializeCertificate(raced), created: false };
       }
     }
@@ -394,6 +461,7 @@ function eventData(view: CertificateView): Record<string, unknown> {
     serial: view.serial,
     attemptId: view.attemptId,
     courseId: view.courseId,
+    topicId: view.topicId,
     learnerId: view.learnerId,
     learnerName: view.learnerName,
     courseTitle: view.courseTitle,

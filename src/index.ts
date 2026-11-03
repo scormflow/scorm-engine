@@ -124,6 +124,7 @@ export type {
   CertificateVerification,
   CertificateView,
   IssueResult,
+  TopicCompletion,
 } from './certificates/index.js';
 export {
   ALL_EVENTS,

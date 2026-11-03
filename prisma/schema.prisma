@@ -167,6 +167,7 @@ model Topic {
   chapters     Chapter[]
   entitlements Entitlement[]
   exams        Exam[]
+  certificates Certificate[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
@@ -394,15 +395,18 @@ model Attempt {
   @@index([tenantId, courseId, learnerId])
 }
 
-/// A completion certificate, issued at most once per attempt. Learner name,
-/// course title and score are snapshotted at issue time so the certificate
-/// keeps reading the same even if the learner or course is later renamed; the
-/// PDF is rendered from these columns on demand rather than stored.
+/// A completion certificate, issued at most once per attempt, or once per
+/// learner for a completed topic (`topicId` set, `attemptId` and `courseId`
+/// null). Learner name, course or topic title and score are snapshotted at
+/// issue time so the certificate keeps reading the same even if the learner or
+/// course is later renamed; the PDF is rendered from these columns on demand
+/// rather than stored.
 model Certificate {
-  id        String @id @default(cuid())
+  id        String  @id @default(cuid())
   tenantId  String
-  attemptId String @unique
-  courseId  String
+  attemptId String? @unique
+  courseId  String?
+  topicId   String?
   learnerId String
 
   /// Public verification code printed on the PDF, e.g. `7KQ2-M9XD-4TPA`.
@@ -416,11 +420,13 @@ model Certificate {
   revokedAt     DateTime?
   revokedReason String?
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
-  course  Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  learner Learner @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attempt Attempt? @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  course  Course?  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  topic   Topic?   @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  learner Learner  @relation(fields: [learnerId], references: [id], onDelete: Cascade)
 
+  @@unique([topicId, learnerId])
   @@index([tenantId, issuedAt])
   @@index([tenantId, learnerId])
   @@index([tenantId, courseId])
