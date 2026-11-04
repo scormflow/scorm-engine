@@ -2829,6 +2829,35 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /certificates/{certificateId}/reissue:
+    parameters:
+      - name: certificateId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Certificates]
+      summary: Re-issue a certificate
+      description: |
+        Replaces the certificate in place: a new serial and issue date, the
+        learner's current name, a re-read score and title, and any revocation
+        lifted. The old serial no longer verifies. An attempt certificate needs
+        the attempt to still be completed and not failed; a topic certificate
+        needs the topic to still be completed. Emits `certificate.reissued`
+        with `previousSerial`.
+      responses:
+        '200':
+          description: The re-issued certificate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Certificate' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The attempt no longer qualifies (`attempt_not_eligible`) or the topic is no longer completed (`topic_not_completed`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /attempts/{attemptId}/certificate:
     parameters:
       - $ref: '#/components/parameters/AttemptId'
@@ -4937,6 +4966,7 @@ components:
         - objective.mastered
         - certificate.issued
         - certificate.revoked
+        - certificate.reissued
         - lesson.completed
         - chapter.completed
         - topic.completed

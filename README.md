@@ -163,6 +163,7 @@ GET    /api/v1/certificates                   List certificates (filter by learn
 GET    /api/v1/certificates/:id               One certificate
 GET    /api/v1/certificates/:id/pdf           The certificate PDF (`?download=1` to save)
 POST   /api/v1/certificates/:id/revoke        Revoke (verification then reports it invalid)
+POST   /api/v1/certificates/:id/reissue       Re-issue with a new serial (409 if no longer eligible)
 GET    /api/v1/certificates/verify/:serial    Public check of a printed certificate code
 GET    /api/v1/attempts/:id/certificate       The attempt's certificate (attempt token OK)
 GET    /api/v1/attempts/:id/certificate/pdf   Its PDF (attempt token via header or `?token=`)
@@ -396,7 +397,7 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 `course.passed`, `course.failed`, `score.updated` (SCORM attempts — each fires on
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
-`certificate.issued`, `certificate.revoked`; `entitlement.granted`, `entitlement.revoked`;
+`certificate.issued`, `certificate.revoked`, `certificate.reissued`; `entitlement.granted`, `entitlement.revoked`;
 `exam.passed`, `exam.failed` (each graded exam submission); `lesson.completed`,
 `chapter.completed`, `topic.completed` (once per learner); `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
@@ -512,6 +513,14 @@ the topic title and the final exam's best score; it has a `topicId` and no
 `attemptId` / `courseId`. Read it with `GET /topics/:id/certificate/:learnerId`,
 and issue it after the fact with `POST /topics/:id/certificate` (`{ learnerId }`,
 `409 topic_not_completed` until the topic is done).
+
+Issuing is idempotent, so a certificate is only replaced on request: `POST
+/certificates/:id/reissue` gives it a new serial and issue date, re-reads the
+learner's name, the score and the title, and lifts any revocation. The old
+serial stops verifying. The attempt must still qualify (`409
+attempt_not_eligible`), or for a topic certificate the topic must still be
+completed (`409 topic_not_completed`). Emits `certificate.reissued` with the
+`previousSerial`.
 
 ### AI analytics (bring your own AI)
 
