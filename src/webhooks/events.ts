@@ -22,6 +22,7 @@ export const WEBHOOK_EVENT_TYPES = [
   // Certificates
   'certificate.issued',
   'certificate.revoked',
+  'certificate.reissued',
   // Course hierarchy: a learner finished a lesson, chapter or topic
   'lesson.completed',
   'chapter.completed',

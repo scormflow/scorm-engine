@@ -331,6 +331,69 @@ export class CertificateIssuer {
     return view;
   }
 
+  /**
+   * Re-issue a certificate on an admin's request: a new serial and issue date,
+   * the learner's current name and any revocation lifted. The old serial no
+   * longer verifies. An attempt certificate needs the attempt to still qualify;
+   * a topic certificate is re-issued from `topicCompletion`, which the caller
+   * has just re-evaluated.
+   */
+  async reissue(tenantId: string, id: string, topicCompletion?: TopicCompletion | undefined): Promise<CertificateView> {
+    const existing = await this.find(tenantId, { id });
+    const now = new Date();
+    let fields: Pick<CertificateRow, 'learnerName' | 'courseTitle' | 'scorePercent' | 'completedAt'>;
+    if (existing.attemptId) {
+      const attempt = await this.loadAttempt(tenantId, existing.attemptId);
+      if (!attempt || !isCertificateEligible(attempt)) {
+        throw new CertificateError(
+          409,
+          'attempt_not_eligible',
+          'A certificate needs a completed attempt that has not failed',
+        );
+      }
+      fields = attemptCertificateFields(attempt, now);
+    } else {
+      if (!topicCompletion) throw new Error('reissue: a topic certificate needs its topic completion');
+      const learner = await this.prisma.learner.findUnique({
+        where: { id: existing.learnerId },
+        select: { externalId: true, name: true },
+      });
+      fields = {
+        learnerName: learner?.name?.trim() || learner?.externalId || existing.learnerName,
+        courseTitle: topicCompletion.topicTitle,
+        scorePercent: topicCompletion.scorePercent === null ? null : clampPercent(topicCompletion.scorePercent),
+        completedAt: topicCompletion.completedAt,
+      };
+    }
+
+    for (let tries = 0; ; tries++) {
+      try {
+        const row = await this.prisma.certificate.update({
+          where: { id: existing.id },
+          data: {
+            learnerName: fields.learnerName,
+            courseTitle: fields.courseTitle,
+            scorePercent: fields.scorePercent,
+            completedAt: fields.completedAt,
+            serial: generateSerial(),
+            issuedAt: now,
+            revokedAt: null,
+            revokedReason: null,
+          },
+          include: LEARNER_SELECT,
+        });
+        const view = serializeCertificate(row);
+        this.events?.emit(tenantId, 'certificate.reissued', {
+          ...eventData(view),
+          previousSerial: existing.serial,
+        });
+        return view;
+      } catch (err) {
+        if (!isUniqueViolation(err) || tries >= 3) throw err;
+      }
+    }
+  }
+
   /** Public lookup by serial; null when no certificate has that code. */
   async verify(serial: string): Promise<CertificateVerification | null> {
     const row = await this.prisma.certificate.findUnique({ where: { serial: normalizeSerial(serial) } });
@@ -404,25 +467,10 @@ export class CertificateIssuer {
     });
   }
 
-  private async issue(
-    tenantId: string,
-    attempt: NonNullable<Awaited<ReturnType<CertificateIssuer['loadAttempt']>>>,
-  ): Promise<IssueResult> {
-    const now = new Date();
+  private async issue(tenantId: string, attempt: LoadedAttempt): Promise<IssueResult> {
     return this.create(
       tenantId,
-      {
-        tenantId,
-        attemptId: attempt.id,
-        courseId: attempt.courseId,
-        topicId: null,
-        learnerId: attempt.learnerId,
-        learnerName: attempt.learner?.name?.trim() || attempt.learner?.externalId || 'Learner',
-        courseTitle: attempt.course?.title ?? 'Course',
-        scorePercent: scorePercent(attempt),
-        completedAt: attempt.finishedAt ?? attempt.lastCommitAt ?? now,
-        issuedAt: now,
-      },
+      { tenantId, topicId: null, ...attemptCertificateFields(attempt, new Date()) },
       () => this.prisma.certificate.findUnique({ where: { attemptId: attempt.id }, include: LEARNER_SELECT }),
     );
   }
@@ -453,6 +501,21 @@ export class CertificateIssuer {
       }
     }
   }
+}
+
+type LoadedAttempt = NonNullable<Awaited<ReturnType<CertificateIssuer['loadAttempt']>>>;
+
+function attemptCertificateFields(attempt: LoadedAttempt, now: Date) {
+  return {
+    attemptId: attempt.id,
+    courseId: attempt.courseId,
+    learnerId: attempt.learnerId,
+    learnerName: attempt.learner?.name?.trim() || attempt.learner?.externalId || 'Learner',
+    courseTitle: attempt.course?.title ?? 'Course',
+    scorePercent: scorePercent(attempt),
+    completedAt: attempt.finishedAt ?? attempt.lastCommitAt ?? now,
+    issuedAt: now,
+  };
 }
 
 function eventData(view: CertificateView): Record<string, unknown> {

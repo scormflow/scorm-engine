@@ -171,6 +171,49 @@ describe('certificates', () => {
     expect(stamped.rawPayload.toString('latin1')).toContain('(REVOKED)');
   });
 
+  it('re-issues with a new serial, lifting a revocation, while the attempt still qualifies', async () => {
+    const attemptId = await newAttempt();
+    await commit(attemptId, { 'cmi.completion_status': 'completed', 'cmi.score.scaled': '0.9' }, true);
+    const original = db.tables.certificates[0]!;
+    const { id, serial } = original;
+    original.issuedAt = new Date('2026-10-01T00:00:00Z');
+    await app.inject({ method: 'POST', url: `/api/v1/certificates/${id}/revoke`, headers: apiKey });
+    db.tables.learners.find((l) => l.externalId === 'learner-1')!.name = 'Grace B. Hopper';
+
+    const res = await app.inject({ method: 'POST', url: `/api/v1/certificates/${id}/reissue`, headers: apiKey });
+    expect(res.statusCode).toBe(200);
+    const reissued = res.json();
+    expect(reissued).toMatchObject({
+      id,
+      attemptId,
+      status: 'valid',
+      revokedAt: null,
+      revokedReason: null,
+      learnerName: 'Grace B. Hopper',
+      scorePercent: 90,
+    });
+    expect(reissued.serial).not.toBe(serial);
+    expect(new Date(reissued.issuedAt).getTime()).toBeGreaterThan(new Date('2026-10-01T00:00:00Z').getTime());
+    expect(db.tables.certificates).toHaveLength(1);
+
+    const reissuedEvents = events.filter((e) => e.type === 'certificate.reissued');
+    expect(reissuedEvents).toHaveLength(1);
+    expect(reissuedEvents[0]!.data).toMatchObject({ certificateId: id, serial: reissued.serial, previousSerial: serial });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/certificates/verify/${serial}` })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/api/v1/certificates/verify/${reissued.serial}` })).json().valid).toBe(
+      true,
+    );
+
+    db.tables.attempts.find((a) => a.id === attemptId)!.successStatus = 'FAILED';
+    const refused = await app.inject({ method: 'POST', url: `/api/v1/certificates/${id}/reissue`, headers: apiKey });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().code).toBe('attempt_not_eligible');
+    const missing = await app.inject({ method: 'POST', url: '/api/v1/certificates/nope/reissue', headers: apiKey });
+    expect(missing.statusCode).toBe(404);
+    const anonymous = await app.inject({ method: 'POST', url: `/api/v1/certificates/${id}/reissue` });
+    expect(anonymous.statusCode).toBe(401);
+  });
+
   it('guards access', async () => {
     const attemptId = await newAttempt();
     await commit(attemptId, { 'cmi.completion_status': 'completed' }, true);

@@ -168,6 +168,36 @@ describe('topic completion', () => {
     expect(again.json().id).toBe(certificate.id);
   });
 
+  it('re-issues the topic certificate only while the topic is still completed', async () => {
+    await start();
+    await finishCourse('course_1');
+    await finishCourse('course_2');
+    await takeExam(true);
+    const certificate = (await send('GET', `/topics/${topicId}/certificate/learner-1`)).json();
+    await send('POST', `/certificates/${certificate.id}/revoke`, { reason: 'Name misspelt' });
+    db.tables.learners.find((l) => l.externalId === 'learner-1')!.name = 'Grace B. Hopper';
+
+    const reissued = await send('POST', `/certificates/${certificate.id}/reissue`);
+    expect(reissued.statusCode).toBe(200);
+    expect(reissued.json()).toMatchObject({
+      id: certificate.id,
+      topicId,
+      status: 'valid',
+      learnerName: 'Grace B. Hopper',
+      courseTitle: 'Fire Safety',
+      scorePercent: 100,
+      completedAt: certificate.completedAt,
+    });
+    expect(reissued.json().serial).not.toBe(certificate.serial);
+
+    // A lesson added since leaves the learner short of completion.
+    db.tables.courses.push({ id: 'course_3', tenantId: TENANT, title: 'Alarms', scormVersion: 'SCORM_2004_4', masteryScore: null });
+    await create(`/chapters/${chapterId}/lessons`, { courseId: 'course_3' });
+    const refused = await send('POST', `/certificates/${certificate.id}/reissue`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().code).toBe('topic_not_completed');
+  });
+
   it('still reports completion with certificates off', async () => {
     await start(createTestEnv({ CERTIFICATES_ENABLED: false }));
     await takeExam(false);

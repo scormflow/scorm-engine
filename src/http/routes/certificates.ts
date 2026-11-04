@@ -90,6 +90,15 @@ export function certificateRoutes(deps: CertificateRouteDeps): FastifyPluginAsyn
       },
     );
 
+    // Re-issuing is the only way to replace a certificate; a topic one needs the topic still completed.
+    app.post<{ Params: { id: string } }>('/certificates/:id/reissue', auth, async (req) => {
+      const existing = await certificates.get(req.tenantId, req.params.id);
+      const completion = existing.topicId
+        ? await completions.completion(req.tenantId, existing.topicId, existing.learnerId)
+        : undefined;
+      return certificates.reissue(req.tenantId, req.params.id, completion);
+    });
+
     app.get<{ Params: { id: string } }>('/attempts/:id/certificate', attemptAuth, async (req) =>
       certificates.getForAttempt(req.tenantId, req.params.id),
     );
