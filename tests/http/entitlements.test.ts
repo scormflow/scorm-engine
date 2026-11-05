@@ -116,6 +116,50 @@ describe('entitlements', () => {
     expect((await send('GET', `/entitlements?learnerId=learner-1&topicId=${topicId}`)).json().data).toHaveLength(1);
   });
 
+  it('stops runtime calls on a paid lesson once its grant is revoked', async () => {
+    const grant = await create('/entitlements', { learnerId: 'learner-1', topicId, source: 'stripe' });
+    const paid = (await launch('course_deep', paidLesson)).json().attemptId;
+    const free = (await launch('course_intro', freeLesson)).json().attemptId;
+    const direct = (await send('POST', '/courses/course_deep/attempts', { learnerId: 'learner-2' })).json().attemptId;
+    const commit = (id: string) => send('POST', `/attempts/${id}/commit`, { values: { 'cmi.core.lesson_location': 'p2' } });
+    expect((await commit(paid)).statusCode).toBe(200);
+
+    await send('DELETE', `/entitlements/${grant.id}`);
+    for (const res of [
+      await commit(paid),
+      await send('POST', `/attempts/${paid}/sync`, { commits: [{ seq: 1, values: {} }] }),
+      await send('GET', `/attempts/${paid}/runtime`),
+    ]) {
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'locked', details: { lessonId: paidLesson, topicId } });
+    }
+    expect((await commit(free)).statusCode).toBe(200);
+    expect((await commit(direct)).statusCode).toBe(200);
+    expect((await send('GET', '/attempts/missing/runtime')).statusCode).toBe(404);
+
+    await create('/entitlements', { learnerId: 'learner-1', topicId, source: 'stripe' });
+    expect((await commit(paid)).statusCode).toBe(200);
+  });
+
+  it('gates a resumed attempt as the lesson it was resumed through, until the lesson is deleted', async () => {
+    const direct = await send('POST', '/courses/course_deep/attempts', { learnerId: 'learner-1' });
+    const attemptId = direct.json().attemptId;
+    const grant = await create('/entitlements', {
+      learnerId: 'learner-1',
+      topicId,
+      source: 'coupon:TRIAL',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const resumed = await launch('course_deep', paidLesson);
+    expect(resumed.json()).toMatchObject({ attemptId, resumed: true });
+
+    db.tables.entitlements.find((e) => e.id === grant.id)!.expiresAt = new Date(Date.now() - 1000);
+    expect((await send('GET', `/attempts/${attemptId}/runtime`)).statusCode).toBe(403);
+
+    expect((await send('DELETE', `/lessons/${paidLesson}`)).statusCode).toBe(204);
+    expect((await send('GET', `/attempts/${attemptId}/runtime`)).statusCode).toBe(200);
+  });
+
   it('marks locked lessons in the learner outline', async () => {
     const anonymous = (await send('GET', `/topics/${topicId}/outline`)).json();
     expect(anonymous.entitled).toBe(false);

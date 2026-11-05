@@ -153,6 +153,16 @@ export function createEntitlementService(deps: EntitlementDeps) {
 
     activeGrant,
 
+    /** Access to the lesson an attempt was launched as; null when it wasn't launched as one. */
+    async attemptAccess(tenantId: string, attemptId: string): Promise<LessonAccess | null> {
+      const attempt = await prisma.attempt.findFirst({
+        where: { id: attemptId, tenantId },
+        select: { lessonId: true, learner: { select: { externalId: true } } },
+      });
+      if (!attempt?.lessonId) return null;
+      return access(tenantId, attempt.learner.externalId, attempt.lessonId);
+    },
+
     async check(tenantId: string, body: Body): Promise<LessonAccess> {
       const learnerId = readLearnerId(body?.learnerId);
       return access(tenantId, learnerId, readRequired(body?.lessonId, 'lessonId'));

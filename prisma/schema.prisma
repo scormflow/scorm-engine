@@ -209,6 +209,8 @@ model Lesson {
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   course  Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
 
+  attempts Attempt[]
+
   @@index([chapterId, position])
   @@index([courseId])
 }
@@ -378,9 +380,14 @@ model Attempt {
   /// from it after a newer version is published or the course is rolled back.
   courseVersionId String?
 
+  /// The lesson this attempt was launched as. Runtime calls re-check its
+  /// entitlement, so revoking a grant also stops attempts already in flight.
+  lessonId String?
+
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   course        Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
   courseVersion CourseVersion? @relation(fields: [courseVersionId], references: [id], onDelete: SetNull)
+  lesson        Lesson?        @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   learner      Learner       @relation(fields: [learnerId], references: [id], onDelete: Cascade)
   sco          Sco?          @relation(fields: [scoId], references: [id], onDelete: SetNull)
   interactions Interaction[]

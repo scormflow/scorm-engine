@@ -193,6 +193,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
         if (model === 'course') cascadeCourse(row.id);
         if (model === 'topic') cascadeTopic(row.id);
         if (model === 'chapter') cascadeChapter(row.id);
+        if (model === 'lesson') detachLessons([row.id]);
         if (model === 'exam') cascadeExam(row.id);
         return row;
       },
@@ -220,9 +221,17 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
   }
 
   function cascadeChapter(chapterId: string) {
+    detachLessons(tables.lessons.filter((l) => l.chapterId === chapterId).map((l) => l.id));
     keep(tables.lessons, (l) => l.chapterId === chapterId);
     for (const exam of tables.exams.filter((e) => e.chapterId === chapterId)) cascadeExam(exam.id);
     keep(tables.exams, (e) => e.chapterId === chapterId);
+  }
+
+  // Attempt.lesson is onDelete: SetNull.
+  function detachLessons(lessonIds: string[]) {
+    for (const attempt of tables.attempts) {
+      if (lessonIds.includes(attempt.lessonId)) attempt.lessonId = null;
+    }
   }
 
   function cascadeExam(examId: string) {
@@ -274,6 +283,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       id: randomUUID(),
       scoId: null,
       courseVersionId: null,
+      lessonId: null,
       status: 'IN_PROGRESS',
       lessonStatus: 'NOT_ATTEMPTED',
       completionStatus: 'NOT_ATTEMPTED',

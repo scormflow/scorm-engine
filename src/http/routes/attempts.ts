@@ -1,7 +1,7 @@
-import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { PrismaClient } from '../../db/client.js';
-import { createEntitlementService, EntitlementError } from '../../entitlements/index.js';
+import { createEntitlementService, EntitlementError, type LessonAccess } from '../../entitlements/index.js';
 import {
   applyCommit,
   AttemptServiceError,
@@ -67,6 +67,12 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
   const validationMode: ValidationMode = deps.validationMode ?? 'lenient';
   const entitlements = createEntitlementService({ prisma });
 
+  /** Runtime calls stop once a paid lesson's entitlement is revoked or expires mid-attempt. */
+  async function requireUnlocked(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
+    const access = await entitlements.attemptAccess(req.tenantId, req.params.id);
+    if (access && !access.allowed) return reply.code(403).send(lockedBody(access));
+  }
+
   return async function (app: FastifyInstance): Promise<void> {
     app.post<{ Params: { courseId: string }; Body: StartBody }>(
       '/courses/:courseId/attempts',
@@ -90,11 +96,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
                 .send({ code: 'invalid_request', message: 'lessonId belongs to a different course' });
             }
             if (!access.allowed) {
-              return reply.code(403).send({
-                code: 'locked',
-                message: 'This lesson needs an active entitlement for its topic',
-                details: { lessonId: access.lessonId, topicId: access.topicId },
-              });
+              return reply.code(403).send(lockedBody(access));
             }
           }
           const started = await startOrResumeAttempt(
@@ -106,6 +108,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               scoId: body.scoId,
               mode: body.mode,
               restart: body.restart,
+              lessonId: body.lessonId,
               events: deps.events,
             },
             prisma,
@@ -134,7 +137,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
     app.post<{ Params: { id: string }; Body: CommitBody }>(
       '/attempts/:id/commit',
       // Browser players authenticate with an attempt token; servers use the API key.
-      { preHandler: app.requireAttemptAccess },
+      { preHandler: [app.requireAttemptAccess, requireUnlocked] },
       async (req, reply) => {
         const queued = parseQueuedCommit(req.body ?? {});
         if (typeof queued === 'string') {
@@ -174,7 +177,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
     app.post<{ Params: { id: string }; Body: SyncBody }>(
       '/attempts/:id/sync',
       // Replays a client's offline commit queue; same auth as a live commit.
-      { preHandler: app.requireAttemptAccess },
+      { preHandler: [app.requireAttemptAccess, requireUnlocked] },
       async (req, reply) => {
         const raw = req.body?.commits;
         if (!Array.isArray(raw) || raw.length === 0) {
@@ -217,7 +220,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
 
     app.get<{ Params: { id: string } }>(
       '/attempts/:id/runtime',
-      { preHandler: app.requireAttemptAccess },
+      { preHandler: [app.requireAttemptAccess, requireUnlocked] },
       async (req, reply) => {
         const state = await getRuntimeState(req.tenantId, req.params.id, prisma);
         if (!state) {
@@ -272,6 +275,14 @@ function normalizeValues(
   if (!values) return [];
   if (Array.isArray(values)) return values;
   return Object.entries(values);
+}
+
+function lockedBody(access: LessonAccess) {
+  return {
+    code: 'locked',
+    message: 'This lesson needs an active entitlement for its topic',
+    details: { lessonId: access.lessonId, topicId: access.topicId },
+  };
 }
 
 function handleServiceError(err: unknown, reply: import('fastify').FastifyReply) {

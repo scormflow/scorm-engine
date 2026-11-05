@@ -51,6 +51,8 @@ export interface StartAttemptInput {
   mode?: string | undefined;
   /** Force a brand-new attempt even if a resumable one exists. */
   restart?: boolean | undefined;
+  /** The lesson being launched; recorded so runtime calls can re-check its entitlement. */
+  lessonId?: string | undefined;
   /** Told about a newly created attempt (`attempt.started`). */
   events?: EventSink | undefined;
 }
@@ -153,6 +155,10 @@ export async function startOrResumeAttempt(
   };
 
   if (existing) {
+    // An attempt first launched outside the hierarchy becomes gated once it's resumed as a lesson.
+    if (input.lessonId && !existing.lessonId) {
+      await prisma.attempt.update({ where: { id: existing.id }, data: { lessonId: input.lessonId } });
+    }
     return {
       attemptId: existing.id,
       resumed: true,
@@ -170,6 +176,7 @@ export async function startOrResumeAttempt(
       scoId: sco?.id ?? null,
       // Pin the live release so a later publish or rollback can't swap content mid-attempt.
       courseVersionId: course.currentVersionId ?? null,
+      lessonId: input.lessonId ?? null,
       status: 'IN_PROGRESS',
       totalTimeSeconds: priorTotalSeconds,
     },
