@@ -278,6 +278,8 @@ curl -X POST $ENGINE/api/v1/courses/$COURSE/attempts -H "X-API-Key: $KEY" \
 - Pass `lessonId` when starting an attempt to enforce the gate: a paid lesson
   without an entitlement is `403 locked` (with `details.lessonId` / `topicId`).
   Launching a course without `lessonId` is not gated.
+- The attempt remembers its lesson, so its runtime, commit and sync calls
+  answer the same `403 locked` once the grant is revoked or expires.
 - `POST /entitlements/check` answers the same question without starting
   anything (`allowed`, `reason`: `free` / `entitled` / `no_entitlement`).
 - A grant past its `expiresAt` reports `expired`; `DELETE /entitlements/:id`

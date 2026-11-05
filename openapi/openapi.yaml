@@ -151,7 +151,9 @@ tags:
       everyone. The engine takes no payments — the host's commerce layer
       grants and revokes entitlements (after a purchase, coupon, admin grant…)
       and subscribes to `entitlement.granted` / `entitlement.revoked`. Starting
-      an attempt with a `lessonId` enforces the gate (`403 locked`).
+      an attempt with a `lessonId` enforces the gate (`403 locked`), and the
+      attempt's runtime calls keep enforcing it, so revoking or expiring a grant
+      also stops attempts already in progress.
   - name: Exams
     description: |
       Chapter quizzes and topic final exams graded by the engine. Questions are
@@ -1432,6 +1434,9 @@ paths:
                     Launch the course as this lesson of a topic. A `paid` lesson needs
                     an active entitlement for its topic, else `403 locked`. The lesson
                     must point at this course. Omit it to launch the course on its own.
+                    The attempt remembers the lesson (a resumed attempt that had none
+                    adopts it), and its runtime, commit and sync calls answer
+                    `403 locked` once the entitlement is revoked or expires.
       responses:
         '201':
           description: New attempt created (ab-initio).
@@ -1490,7 +1495,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RuntimeState' }
         '403':
-          description: Token is not valid for this attempt.
+          description: |
+            Token is not valid for this attempt, or the attempt was launched as a
+            `paid` lesson whose entitlement is no longer active (`locked`, with
+            `details` as in `LockedError`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1557,7 +1565,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/CommitResponse'
         '403':
-          description: Token is not valid for this attempt.
+          description: |
+            Token is not valid for this attempt, or the attempt was launched as a
+            `paid` lesson whose entitlement is no longer active (`locked`, with
+            `details` as in `LockedError`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1607,7 +1618,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: Token is not valid for this attempt.
+          description: |
+            Token is not valid for this attempt, or the attempt was launched as a
+            `paid` lesson whose entitlement is no longer active (`locked`, with
+            `details` as in `LockedError`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
