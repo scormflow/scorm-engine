@@ -25,6 +25,7 @@ import { entitlementRoutes } from './routes/entitlements.js';
 import { examRoutes } from './routes/exams.js';
 import { CertificateIssuer } from '../certificates/index.js';
 import { createTopicCompletionService } from '../topics/index.js';
+import { createExamService } from '../exams/index.js';
 import { AiService, KeyVault, parseMasterKey } from '../ai/index.js';
 import { aiRoutes } from './routes/ai.js';
 import { ReplayService } from '../replay/index.js';
@@ -138,6 +139,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     : undefined;
 
   const completions = createTopicCompletionService({ prisma, events, certificates, logger: app.log });
+  const exams = createExamService({ prisma, events, completions, logger: app.log });
 
   const replay = new ReplayService(prisma, {
     captureEnabled: env.REPLAY_CAPTURE_ENABLED,
@@ -178,7 +180,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(examRoutes({ prisma, events, completions }));
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
-        attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates, completions }),
+        attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates, completions, exams }),
       );
       if (certificates) await api.register(certificateRoutes({ certificates, completions }));
       await api.register(replayRoutes({ replay }));

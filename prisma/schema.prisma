@@ -83,6 +83,7 @@ model Course {
   attempts       Attempt[]
   certificates   Certificate[]
   lessons        Lesson[]
+  exams          Exam[]
 
   @@index([tenantId])
 }
@@ -250,6 +251,9 @@ model Exam {
   tenantId         String
   topicId          String
   chapterId        String?    @unique
+  /// Set when the exam is delivered as a SCORM package: finished attempts on
+  /// this course are recorded as exam attempts and `questions` is empty.
+  courseId         String?    @unique
   title            String
   /// Question list including the correct answers; see `src/exams/grading.ts`.
   questions        Json
@@ -267,6 +271,7 @@ model Exam {
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   topic    Topic         @relation(fields: [topicId], references: [id], onDelete: Cascade)
   chapter  Chapter?      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  course   Course?       @relation(fields: [courseId], references: [id], onDelete: Restrict)
   attempts ExamAttempt[]
 
   @@index([tenantId])
@@ -282,10 +287,12 @@ model ExamAttempt {
   learnerId   String
   /// 1-based count of this learner's submissions for the exam.
   number      Int
+  /// The SCORM attempt a package exam was taken in; null for native exams.
+  attemptId   String?  @unique
   answers     Json
   results     Json
-  /// Percentage of points earned, 0–100.
-  score       Float
+  /// Percentage of points earned, 0–100; null when a package reported no score.
+  score       Float?
   passed      Boolean
   submittedAt DateTime @default(now())
 

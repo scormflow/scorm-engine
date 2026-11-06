@@ -31,14 +31,15 @@ export interface CompletedAttempt {
 export interface PassedExamAttempt {
   id: string;
   examId: string;
-  score: number;
+  /** Null when a SCORM package exam passed without reporting a score. */
+  score: number | null;
   submittedAt: Date;
 }
 
 export interface ExamProgressView {
   examId: string;
   passed: boolean;
-  /** Best passing score, 0–100; null until passed. */
+  /** Best passing score, 0–100; null until passed, or if no pass reported a score. */
   score: number | null;
   /** When the exam was first passed. */
   passedAt: string | null;
@@ -85,10 +86,11 @@ export function topicProgress(
   const examProgress = (examId: string): ExamProgressView => {
     const passes = examAttempts.filter((a) => a.examId === examId);
     if (passes.length === 0) return { examId, passed: false, score: null, passedAt: null };
+    const scores = passes.flatMap((a) => (a.score === null ? [] : [a.score]));
     return {
       examId,
       passed: true,
-      score: Math.max(...passes.map((a) => a.score)),
+      score: scores.length > 0 ? Math.max(...scores) : null,
       passedAt: earliest(passes.map((a) => a.submittedAt))!.toISOString(),
     };
   };

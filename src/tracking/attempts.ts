@@ -217,6 +217,13 @@ export interface RecordCommitInput {
   certificates?: CertificateHook | undefined;
   /** Told once, when the attempt first becomes completed and not failed. */
   completions?: CompletionHook | undefined;
+  /** Told when the attempt finishes, to grade it if its course is a package exam. */
+  exams?: ExamHook | undefined;
+}
+
+/** What the tracking service needs from the exam service. Must not throw. */
+export interface ExamHook {
+  afterAttemptFinished(tenantId: string, attemptId: string): Promise<void>;
 }
 
 /** What the tracking service needs from the certificate engine. Must not throw. */
@@ -449,6 +456,9 @@ export async function recordCommit(
   if (input.completions && isCertificateEligible(rollup) && !wasEligible) {
     await input.completions.afterAttemptCompleted(attempt.tenantId, attempt.id);
   }
+  if (input.exams && finished) {
+    await input.exams.afterAttemptFinished(attempt.tenantId, attempt.id);
+  }
 
   return { suspended };
 }
@@ -479,6 +489,7 @@ export interface ApplyCommitInput {
   recordedAt?: Date | undefined;
   certificates?: CertificateHook | undefined;
   completions?: CompletionHook | undefined;
+  exams?: ExamHook | undefined;
 }
 
 export interface SetValueIssue {
@@ -607,6 +618,7 @@ export async function applyCommit(
       recordedAt: input.recordedAt,
       certificates: input.certificates,
       completions: input.completions,
+      exams: input.exams,
     },
     prisma,
   );
@@ -638,6 +650,7 @@ export interface SyncCommitsInput {
   events?: EventSink | undefined;
   certificates?: CertificateHook | undefined;
   completions?: CompletionHook | undefined;
+  exams?: ExamHook | undefined;
 }
 
 /**
@@ -702,6 +715,7 @@ export async function syncCommits(
           recordedAt: commit.recordedAt,
           certificates: input.certificates,
           completions: input.completions,
+          exams: input.exams,
         },
         prisma,
       );

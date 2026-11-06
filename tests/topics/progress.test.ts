@@ -59,6 +59,18 @@ describe('topicProgress', () => {
     expect(topicProgress(withoutFinal, 'learner-1', attempts, []).completed).toBe(true);
   });
 
+  it('passes an exam with no score when a package reported none', () => {
+    const attempts = [done('a1', 'c1', 1), done('a2', 'c2', 1)];
+    const unscored = [pass('q1', 'quiz', 80, 2), { ...pass('f1', 'final', 0, 3), score: null }];
+    expect(topicProgress(TREE, 'learner-1', attempts, unscored).finalExam).toMatchObject({ passed: true, score: null });
+
+    const passes = [...unscored, pass('f2', 'final', 60, 4)];
+    expect(topicProgress(TREE, 'learner-1', attempts, passes).finalExam).toMatchObject({
+      score: 60,
+      passedAt: at(3).toISOString(),
+    });
+  });
+
   it('never completes a topic with nothing in it', () => {
     const empty = { id: 'topic', chapters: [{ id: 'empty', lessons: [] }], exams: [] };
     expect(topicProgress(empty, 'learner-1', [], [])).toMatchObject({ completed: false, lessonsTotal: 0 });

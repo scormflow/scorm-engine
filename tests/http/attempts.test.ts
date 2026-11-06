@@ -129,6 +129,8 @@ function attemptsPrisma() {
       createMany: async ({ data }: any) => db.interactions.push(...data),
     },
     commitLog: { create: async ({ data }: any) => db.commitLogs.push(data) },
+    // The seeded course is never a package exam.
+    exam: { findFirst: async () => null },
     $transaction: async (fn: any) => fn(client),
   } as unknown as PrismaClient;
 

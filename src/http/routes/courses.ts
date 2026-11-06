@@ -129,6 +129,12 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
             message: `Course is used by ${lessons} lesson(s); remove them from their topics first`,
           });
         }
+        if (await prisma.exam.findFirst({ where: { courseId: course.id }, select: { id: true } })) {
+          return reply.code(409).send({
+            code: 'course_in_use',
+            message: 'Course is delivered as an exam; delete the exam first',
+          });
+        }
         const releases = await prisma.courseVersion.findMany({
           where: { courseId: course.id },
           select: { storageKey: true },

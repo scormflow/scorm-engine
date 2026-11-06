@@ -354,12 +354,17 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     exam: table('exam', tables.exams, () => ({
       id: randomUUID(),
       chapterId: null,
+      courseId: null,
       maxAttempts: null,
       timeLimitMinutes: null,
       createdAt: now(),
       updatedAt: now(),
     })),
-    examAttempt: table('examAttempt', tables.examAttempts, () => ({ id: randomUUID(), submittedAt: now() })),
+    examAttempt: table('examAttempt', tables.examAttempts, () => ({
+      id: randomUUID(),
+      attemptId: null,
+      submittedAt: now(),
+    })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);
 

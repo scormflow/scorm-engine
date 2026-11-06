@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 
 import type { PrismaClient } from '../../db/client.js';
 import { createEntitlementService, EntitlementError, type LessonAccess } from '../../entitlements/index.js';
+import { ExamError, type ExamService } from '../../exams/index.js';
 import {
   applyCommit,
   AttemptServiceError,
@@ -26,6 +27,8 @@ export interface AttemptsRouteDeps {
   certificates?: CertificateHook | undefined;
   /** Told when an attempt completes, to finish lessons, chapters and topics. */
   completions?: CompletionHook | undefined;
+  /** Gates launches of package exams and grades them when they finish. */
+  exams?: Pick<ExamService, 'checkLaunch' | 'afterAttemptFinished'> | undefined;
 }
 
 interface StartBody {
@@ -99,6 +102,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               return reply.code(403).send(lockedBody(access));
             }
           }
+          await deps.exams?.checkLaunch(req.tenantId, req.params.courseId, learnerId);
           const started = await startOrResumeAttempt(
             {
               tenantId: req.tenantId,
@@ -156,6 +160,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               recordedAt: queued.recordedAt,
               certificates: deps.certificates,
               completions: deps.completions,
+              exams: deps.exams,
             },
             prisma,
           );
@@ -209,6 +214,7 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
               events: deps.events,
               certificates: deps.certificates,
               completions: deps.completions,
+              exams: deps.exams,
             },
             prisma,
           );
@@ -288,6 +294,11 @@ function lockedBody(access: LessonAccess) {
 function handleServiceError(err: unknown, reply: import('fastify').FastifyReply) {
   if (err instanceof AttemptServiceError || err instanceof EntitlementError) {
     return reply.code(err.status).send({ code: err.code, message: err.message });
+  }
+  if (err instanceof ExamError) {
+    return reply
+      .code(err.status)
+      .send({ code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });
   }
   throw err;
 }

@@ -22,6 +22,7 @@ export type {
   ApplyCommitResult,
   CertificateHook,
   CompletionHook,
+  ExamHook,
   QueuedCommit,
   SyncCommitOutcome,
   SyncCommitsInput,
