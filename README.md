@@ -87,7 +87,7 @@ GET    /api/v1/entitlements?learnerId=        A learner's grants (?topicId, ?sta
 POST   /api/v1/entitlements/check             May this learner launch this lesson?
 DELETE /api/v1/entitlements/:id               Revoke a grant
 
-POST   /api/v1/exams                          Attach a quiz to a chapter or a final exam to a topic
+POST   /api/v1/exams                          Attach a quiz or final exam (questions, or a SCORM courseId)
 GET    /api/v1/exams?topicId=                 A topic's exams
 GET    /api/v1/exams/:id                      Questions without answers (?includeAnswers=true)
 PATCH  /api/v1/exams/:id                      Edit questions, passing score, attempt limit, tier
@@ -309,6 +309,22 @@ curl -X POST $ENGINE/api/v1/exams/$EXAM/attempts -H "X-API-Key: $KEY" -H "conten
 - After `maxAttempts` submissions a learner gets `409 max_attempts_reached`.
   `timeLimitMinutes` is for your UI; the engine doesn't time submissions.
 
+An exam can instead be a SCORM package: create it with a `courseId` and no
+`questions`, and learners take it by starting an attempt on that course.
+
+```bash
+curl -X POST $ENGINE/api/v1/exams -H "X-API-Key: $KEY" -H "content-type: application/json" \
+  -d "{\"scope\":\"topic\",\"parentId\":\"$TOPIC\",\"title\":\"Final exam\",\"courseId\":\"$COURSE\",\"passingScore\":80}"
+```
+
+- Every attempt on the course that finishes (a suspend doesn't count) becomes
+  an exam attempt with its `attemptId` and emits `exam.passed` / `exam.failed`.
+- The package's own passed/failed wins; otherwise a completed attempt passes
+  when its score reaches `passingScore`. `score` is null if it reported none.
+- Starting the course checks the exam's tier (`403 locked`) and `maxAttempts`
+  (`409 max_attempts_reached`); `POST /exams/:id/attempts` answers `409 package_exam`.
+- A course delivers at most one exam, and can't be deleted while it does.
+
 ### Topic completion
 
 A lesson is completed once any attempt on its course is completed and not
@@ -400,7 +416,7 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`, `certificate.reissued`; `entitlement.granted`, `entitlement.revoked`;
-`exam.passed`, `exam.failed` (each graded exam submission); `lesson.completed`,
+`exam.passed`, `exam.failed` (each graded submission or finished package exam attempt); `lesson.completed`,
 `chapter.completed`, `topic.completed` (once per learner); `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
@@ -742,7 +758,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Entitlements + paid-lesson gating (`403 locked`, learner outline)
 - [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed`)
 - [x] Topic completion (lessons + exams), `lesson/chapter/topic.completed` and the topic certificate
-- [ ] Exams delivered as their own SCORM package
+- [x] Exams delivered as their own SCORM package
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
