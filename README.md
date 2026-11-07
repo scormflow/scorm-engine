@@ -95,6 +95,14 @@ DELETE /api/v1/exams/:id                      Delete an exam and its attempts
 POST   /api/v1/exams/:id/attempts             Submit answers → graded attempt
 GET    /api/v1/exams/:id/attempts             Graded attempts, newest first (?learnerId)
 
+POST   /api/v1/dispatches                     Dispatch a lesson to an external LMS (domains, limits, expiry)
+GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId)
+GET    /api/v1/dispatches/:id                 A dispatch with its registration count
+PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, rotate the key
+DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
+GET    /api/v1/dispatches/:id/download        The SCORM package to upload to that LMS
+POST   /api/v1/dispatches/:id/launch          Called by the package (dispatch key, no API key)
+
 POST   /api/v1/courses/:id/attempts           Start or resume a learner attempt
 GET    /api/v1/attempts/:id                   Attempt state (objectives, interactions)
 GET    /api/v1/attempts/:id/runtime           Rehydrate CMI for a (re)launched SCO
@@ -342,6 +350,33 @@ curl "$ENGINE/api/v1/topics/$TOPIC/progress?learnerId=u-42" -H "X-API-Key: $KEY"
 Lessons aren't tracked per attempt, so a course used by two lessons completes
 both.
 
+### SCORM dispatch
+
+Dispatch a lesson to a third-party LMS: download a small SCORM package, upload
+it there, and every launch from that LMS still runs and is tracked here.
+
+```bash
+curl -X POST $ENGINE/api/v1/dispatches -H "X-API-Key: $KEY" -H "content-type: application/json" \
+  -d "{\"lessonId\":\"$LESSON\",\"allowedDomains\":[\"lms.acme.com\"],\"maxRegistrations\":500}"
+curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-Key: $KEY"
+```
+
+- The package holds a manifest and a loader page, not the content. The loader
+  reads the learner from the LMS's SCORM API, starts an attempt through
+  `POST /dispatches/:id/launch` with the dispatch key and frames `/play`. Each
+  commit is mirrored back into the LMS, so it records the same status and score.
+- Download through the engine's public URL: the loader calls back to the host
+  the download was made from.
+- Dispatched attempts carry `dispatchId` and `portal` (the launching hostname).
+  Learners are scoped to the dispatch, and the dispatch is their access grant:
+  `paid` lessons launch without an entitlement.
+- `PATCH` with `enabled: false`, an `expiresAt` in the past or `DELETE` stops new
+  launches and the runtime calls of attempts in progress (`403
+  dispatch_inactive`). `rotateKey: true` invalidates every package downloaded
+  before. A new learner past `maxRegistrations` gets `403
+  registration_limit_reached`; a launch from outside `allowedDomains` gets `403
+  domain_not_allowed`.
+
 ### xAPI attachments
 
 Send statements with attachment bodies as `multipart/mixed`: the statement JSON
@@ -417,7 +452,8 @@ the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`, `certificate.reissued`; `entitlement.granted`, `entitlement.revoked`;
 `exam.passed`, `exam.failed` (each graded submission or finished package exam attempt); `lesson.completed`,
-`chapter.completed`, `topic.completed` (once per learner); `course.version.published`,
+`chapter.completed`, `topic.completed` (once per learner); `dispatch.created`, `dispatch.launched`
+(every launch from the external LMS, with `portal` and `resumed`), `dispatch.revoked`; `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -759,6 +795,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed`)
 - [x] Topic completion (lessons + exams), `lesson/chapter/topic.completed` and the topic certificate
 - [x] Exams delivered as their own SCORM package
+- [x] SCORM dispatch of a lesson to external LMSs (thin package, keyed launches, revoke / rotate / limits)
+- [ ] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)

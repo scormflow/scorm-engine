@@ -172,6 +172,24 @@ tags:
       passed/failed wins; without one, a completed attempt passes when its
       score reaches `passingScore`. Starting the course enforces the exam's
       access tier (`403 locked`) and `maxAttempts` (`409 max_attempts_reached`).
+  - name: Dispatch
+    description: |
+      Re-export a lesson as a SCORM package for a third-party LMS. The
+      downloaded `.zip` holds a one-SCO manifest (SCORM 1.2 or 2004 4th
+      Edition, matching the lesson's course) and a loader page — not the
+      content. Launched in the LMS, the loader reads the learner from the LMS's
+      SCORM API, calls `POST /dispatches/{dispatchId}/launch` with the
+      dispatch key and frames the returned `/play` URL. The player mirrors each
+      commit back to the loader, which replays it into the LMS, so both record
+      the same status and score.
+
+      Dispatched attempts are ordinary attempts tagged with the dispatch and
+      the launching hostname (the portal). Learners are scoped to the dispatch
+      (`<dispatchId>:<learnerId>`), and the dispatch itself is the access
+      grant: `paid` lessons launch without an entitlement. Disabling, expiring
+      or revoking a dispatch stops new launches and the runtime calls of
+      attempts already running (`403 dispatch_inactive`); rotating the key
+      breaks every copy of the package downloaded before.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -300,6 +318,13 @@ paths:
             on, then the release's primary entry.
         - $ref: '#/components/parameters/ReplayCapture'
         - $ref: '#/components/parameters/ReplayPointer'
+        - name: mirror
+          in: query
+          description: |
+            `1` / `true` also posts every commit to the parent window as
+            `{ source: 'scormflow', type: 'commit', values, terminate }`. Used by
+            the SCORM dispatch loader to replay progress into the external LMS.
+          schema: { type: string, enum: ['1', 'true'] }
       responses:
         '200':
           description: HTML player page
@@ -1239,6 +1264,198 @@ paths:
               schema: { $ref: '#/components/schemas/Entitlement' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /dispatches:
+    get:
+      tags: [Dispatch]
+      summary: List dispatches, newest first
+      parameters:
+        - name: lessonId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: The tenant's dispatches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Dispatch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Dispatch]
+      summary: Dispatch a lesson to an external LMS
+      description: Creates the dispatch with a new key. Emits `dispatch.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lessonId]
+              properties:
+                lessonId: { type: string }
+                allowedDomains:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+                  description: Hostnames, matched case-insensitively along with their subdomains.
+                maxRegistrations: { type: [integer, 'null'], minimum: 1 }
+                expiresAt:
+                  type: [string, 'null']
+                  format: date-time
+                  description: Must be in the future; omit or `null` for no expiry.
+      responses:
+        '201':
+          description: The new dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispatch' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /dispatches/{dispatchId}:
+    parameters:
+      - $ref: '#/components/parameters/DispatchId'
+    get:
+      tags: [Dispatch]
+      summary: Get a dispatch
+      responses:
+        '200':
+          description: The dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispatch' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Dispatch]
+      summary: Enable or disable a dispatch, change its limits or rotate its key
+      description: |
+        Only the fields sent change. `rotateKey: true` issues a new key; packages
+        downloaded before stop launching until they are downloaded again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                allowedDomains:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+                maxRegistrations: { type: [integer, 'null'], minimum: 1 }
+                expiresAt: { type: [string, 'null'], format: date-time }
+                rotateKey: { type: boolean }
+      responses:
+        '200':
+          description: The updated dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispatch' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The dispatch is revoked (`dispatch_revoked`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Dispatch]
+      summary: Revoke a dispatch
+      description: |
+        Permanent: the dispatch is kept with status `revoked`, its launches and
+        the runtime calls of its attempts are refused from now on. Revoking twice
+        is a no-op. Emits `dispatch.revoked`.
+      responses:
+        '200':
+          description: The revoked dispatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispatch' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /dispatches/{dispatchId}/download:
+    parameters:
+      - $ref: '#/components/parameters/DispatchId'
+    get:
+      tags: [Dispatch]
+      summary: Download the dispatch as a SCORM package
+      description: |
+        The package's loader calls back to the host this request was made to,
+        so download it through the engine's public URL.
+      responses:
+        '200':
+          description: SCORM package to upload to the external LMS
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The dispatch is revoked (`dispatch_revoked`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /dispatches/{dispatchId}/launch:
+    parameters:
+      - $ref: '#/components/parameters/DispatchId'
+    post:
+      tags: [Dispatch]
+      summary: Launch a dispatched lesson for a learner of the external LMS
+      description: |
+        Called by the downloaded package; authenticated by the dispatch key.
+        Starts an attempt, or resumes the learner's open one, on the lesson's
+        course. The portal is the hostname of the request's `Origin` (or else
+        `Referer`). Emits `dispatch.launched`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, learnerId]
+              properties:
+                key: { type: string }
+                learnerId:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: The learner's id in the external LMS.
+                learnerName: { type: string }
+      responses:
+        '200':
+          description: The learner's open attempt was resumed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchLaunch' }
+        '201':
+          description: A new attempt was started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchLaunch' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Wrong dispatch key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: |
+            The dispatch is not active (`dispatch_inactive`, `details: { dispatchId,
+            status }`), the portal is not in `allowedDomains`
+            (`domain_not_allowed`), or a new learner would exceed
+            `maxRegistrations` (`registration_limit_reached`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /exams:
     get:
       tags: [Exams]
@@ -1522,7 +1739,8 @@ paths:
           description: |
             Token is not valid for this attempt, or the attempt was launched as a
             `paid` lesson whose entitlement is no longer active (`locked`, with
-            `details` as in `LockedError`).
+            `details` as in `LockedError`), or through a dispatch that is no
+            longer active (`dispatch_inactive`, `details: { dispatchId, status }`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1592,7 +1810,8 @@ paths:
           description: |
             Token is not valid for this attempt, or the attempt was launched as a
             `paid` lesson whose entitlement is no longer active (`locked`, with
-            `details` as in `LockedError`).
+            `details` as in `LockedError`), or through a dispatch that is no
+            longer active (`dispatch_inactive`, `details: { dispatchId, status }`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1645,7 +1864,8 @@ paths:
           description: |
             Token is not valid for this attempt, or the attempt was launched as a
             `paid` lesson whose entitlement is no longer active (`locked`, with
-            `details` as in `LockedError`).
+            `details` as in `LockedError`), or through a dispatch that is no
+            longer active (`dispatch_inactive`, `details: { dispatchId, status }`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3349,6 +3569,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    DispatchId:
+      name: dispatchId
+      in: path
+      required: true
+      schema: { type: string }
     Limit:
       name: limit
       in: query
@@ -4523,6 +4748,64 @@ components:
                 lessonId: { type: string }
                 topicId: { type: string }
 
+    # ── Dispatch ─────────────────────────────────────────────────────────
+    DispatchStatus:
+      type: string
+      enum: [active, disabled, expired, revoked]
+      description: An enabled dispatch past `expiresAt` is `expired`.
+    Dispatch:
+      type: object
+      required:
+        - id
+        - lessonId
+        - key
+        - status
+        - enabled
+        - allowedDomains
+        - maxRegistrations
+        - registrations
+        - expiresAt
+        - revokedAt
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string }
+        lessonId: { type: string }
+        key:
+          type: string
+          description: Embedded in the downloaded package; launches must present it.
+        status: { $ref: '#/components/schemas/DispatchStatus' }
+        enabled: { type: boolean }
+        allowedDomains:
+          type: array
+          items: { type: string }
+          description: Hostnames (and their subdomains) the package may be launched from; empty for any.
+        maxRegistrations:
+          type: [integer, 'null']
+          minimum: 1
+          description: Distinct learners allowed to launch; `null` for unlimited.
+        registrations:
+          type: integer
+          minimum: 0
+          description: Distinct learners who have launched through the dispatch.
+        expiresAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DispatchLaunch:
+      type: object
+      required: [attemptId, resumed, version, token, expiresAt, playUrl]
+      properties:
+        attemptId: { type: string }
+        resumed: { type: boolean }
+        version: { $ref: '#/components/schemas/ScormVersion' }
+        token: { type: string, description: Attempt JWT. }
+        expiresAt: { type: string, format: date-time }
+        playUrl:
+          type: string
+          format: uri
+          description: The `/play` page for the attempt, with `mirror=1`.
+
     # ── Exams ────────────────────────────────────────────────────────────
     ChoiceOption:
       type: object
@@ -5027,6 +5310,9 @@ components:
         - entitlement.revoked
         - exam.passed
         - exam.failed
+        - dispatch.created
+        - dispatch.launched
+        - dispatch.revoked
         - cmi5.session.terminated
         - cmi5.session.abandoned
         - cmi5.au.waived
