@@ -4,7 +4,7 @@ import type { PrismaClient } from '../../db/client.js';
 import type { Env } from '../../config/env.js';
 import { getRuntimeState, type RuntimeState } from '../../tracking/index.js';
 import type { AttemptTokenPayload } from '../../auth/attempt-token.js';
-import { attemptCookie, isSecureRequest, LAUNCH_ATTEMPT_SELECT, resolveLaunch } from '../launch.js';
+import { attemptCookie, baseUrl, isSecureRequest, LAUNCH_ATTEMPT_SELECT, resolveLaunch } from '../launch.js';
 import {
   renderBridgeConfig,
   renderPlayerPage,
@@ -61,6 +61,8 @@ interface PlayQuery extends ReplayQuery {
   source?: ContentSource;
   /** Required when source=external: absolute URL to the SCO entry. */
   src?: string;
+  /** `1` / `true` posts each commit to the parent window (SCORM dispatch loader). */
+  mirror?: string;
 }
 
 const RUNTIME_CACHE = 'public, max-age=3600';
@@ -194,6 +196,7 @@ export function embedRoutes(deps: EmbedRouteDeps): FastifyPluginAsync {
           contentUrl,
           theme: req.query.theme ?? 'auto',
           ...replayConfig(req.query),
+          ...(isTrue(req.query.mirror) ? { mirror: true } : {}),
         });
       },
     );
@@ -272,10 +275,4 @@ function withLaunchContext(state: RuntimeState): Record<string, string> {
 function clampTtl(requested: number | undefined, fallback: number): number {
   if (requested == null || !Number.isFinite(requested)) return fallback;
   return Math.max(60, Math.min(86_400, Math.floor(requested)));
-}
-
-function baseUrl(req: { protocol: string; headers: Record<string, unknown> }): string {
-  const host = req.headers['host'];
-  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
-  return `${proto}://${host}/api/v1`;
 }

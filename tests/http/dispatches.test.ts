@@ -1,0 +1,255 @@
+/**
+ * SCORM dispatch through the real app: creating and governing dispatches,
+ * the downloaded wrapper package, launches from an external LMS and cutting
+ * those launches off again.
+ */
+import AdmZip from 'adm-zip';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+
+import { buildApp } from '../../src/http/app.js';
+import { validateScormPackage } from '../../src/validator/index.js';
+import type { WebhookDispatcher } from '../../src/webhooks/index.js';
+import { createTestEnv } from '../helpers/test-env.js';
+import { MemoryStorage } from '../helpers/memory-storage.js';
+import { createMemoryDb, type MemoryDb } from '../helpers/memory-db.js';
+
+const TENANT = 'tenant_dispatch';
+const API_KEY = 'sk_test_dispatch';
+const apiKey = { 'x-api-key': API_KEY };
+const PORTAL = { origin: 'https://acme.lms.example' };
+
+describe('dispatches', () => {
+  let app: FastifyInstance;
+  let db: MemoryDb;
+  let events: Array<{ type: string; data: Record<string, any> }>;
+  let lesson12: string;
+  let lesson2004: string;
+
+  beforeEach(async () => {
+    db = createMemoryDb({ tenantId: TENANT, apiKey: API_KEY });
+    events = [];
+    const webhooks = {
+      enqueue: async ({ type, data }: { type: string; data: Record<string, any> }) => events.push({ type, data }),
+      start: () => undefined,
+      stop: async () => undefined,
+    } as unknown as WebhookDispatcher;
+    app = await buildApp({ env: createTestEnv(), prisma: db.prisma, storage: new MemoryStorage(), webhooks });
+    await app.ready();
+    for (const [id, scormVersion] of [
+      ['course_12', 'SCORM_12'],
+      ['course_2004', 'SCORM_2004_4'],
+    ]) {
+      db.tables.courses.push({
+        id,
+        tenantId: TENANT,
+        title: id,
+        scormVersion,
+        masteryScore: null,
+        launchUrl: `courses/${id}/index.html`,
+        storageKey: `courses/${id}`,
+      });
+    }
+
+    const topic = await create('/topics', { title: 'Safety' });
+    const chapter = await create(`/topics/${topic.id}/chapters`, { title: 'Basics' });
+    lesson12 = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_12', title: 'Fire & Exits' })).id;
+    lesson2004 = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_2004', accessTier: 'paid' })).id;
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  const send = (method: 'POST' | 'PATCH' | 'DELETE' | 'GET', url: string, payload?: object) =>
+    app.inject({ method, url: `/api/v1${url}`, headers: apiKey, ...(payload ? { payload } : {}) });
+
+  async function create(url: string, payload: object) {
+    const res = await send('POST', url, payload);
+    expect(res.statusCode).toBe(201);
+    return res.json();
+  }
+
+  const launch = (dispatch: { id: string; key: string }, learnerId = 'u-1', headers: Record<string, string> = PORTAL) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatches/${dispatch.id}/launch`,
+      headers,
+      payload: { key: dispatch.key, learnerId, learnerName: 'Ada' },
+    });
+
+  const commit = (attemptId: string, token: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${attemptId}/commit`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { values: { 'cmi.core.lesson_location': 'p2' } },
+    });
+
+  it('downloads a valid SCORM package that launches back into the engine', async () => {
+    const dispatch = await create('/dispatches', { lessonId: lesson12 });
+    expect(dispatch).toMatchObject({
+      lessonId: lesson12,
+      key: expect.stringMatching(/^dk_/),
+      status: 'active',
+      allowedDomains: [],
+      maxRegistrations: null,
+      registrations: 0,
+    });
+
+    const res = await send('GET', `/dispatches/${dispatch.id}/download`);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/zip');
+    expect(res.headers['content-disposition']).toBe(`attachment; filename="dispatch-${dispatch.id}.zip"`);
+    const report = await validateScormPackage(res.rawPayload);
+    expect(report).toMatchObject({ valid: true, version: 'SCORM_1_2', errors: [] });
+
+    const zip = new AdmZip(res.rawPayload);
+    expect(zip.getEntries().map((e) => e.entryName)).toEqual(['imsmanifest.xml', 'index.html']);
+    expect(zip.readAsText('imsmanifest.xml')).toContain('<title>Fire &amp; Exits</title>');
+    const loader = zip.readAsText('index.html');
+    expect(loader).toContain(`"dispatchId":"${dispatch.id}"`);
+    expect(loader).toContain(`"key":"${dispatch.key}"`);
+    expect(loader).toContain('"apiBase":"http://localhost:80/api/v1"');
+    expect(loader).toContain('"version":"SCORM_1_2"');
+
+    const scorm2004 = await create('/dispatches', { lessonId: lesson2004 });
+    const download2004 = await send('GET', `/dispatches/${scorm2004.id}/download`);
+    expect(await validateScormPackage(download2004.rawPayload)).toMatchObject({ valid: true, version: 'SCORM_2004_4' });
+    expect(new AdmZip(download2004.rawPayload).readAsText('index.html')).toContain('"version":"SCORM_2004_4"');
+  });
+
+  it('launches and resumes attempts tagged with the dispatch and portal', async () => {
+    const dispatch = await create('/dispatches', { lessonId: lesson2004 });
+    const first = await launch(dispatch);
+    expect(first.statusCode).toBe(201);
+    const { attemptId, token, playUrl } = first.json();
+    expect(first.json()).toMatchObject({ resumed: false, version: 'SCORM_2004_4', expiresAt: expect.any(String) });
+    expect(playUrl).toBe(
+      `http://localhost:80/api/v1/play/${attemptId}?token=${encodeURIComponent(token)}&mirror=1`,
+    );
+
+    // Paid lessons need no entitlement: the dispatch is the grant.
+    expect(db.tables.attempts[0]).toMatchObject({ dispatchId: dispatch.id, portal: 'acme.lms.example', lessonId: null });
+    expect(db.tables.learners[0]).toMatchObject({ externalId: `${dispatch.id}:u-1`, name: 'Ada' });
+
+    const again = await launch(dispatch);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ attemptId, resumed: true });
+    expect((await send('GET', `/dispatches/${dispatch.id}`)).json().registrations).toBe(1);
+
+    const page = await app.inject({ method: 'GET', url: playUrl.replace('http://localhost:80', '') });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('"mirror":true');
+    const unmirrored = await app.inject({ method: 'GET', url: `/api/v1/play/${attemptId}?token=${encodeURIComponent(token)}` });
+    expect(unmirrored.body).not.toContain('"mirror"');
+
+    expect(events.filter((e) => e.type.startsWith('dispatch.')).map((e) => [e.type, e.data])).toEqual([
+      ['dispatch.created', { dispatchId: dispatch.id, lessonId: lesson2004 }],
+      [
+        'dispatch.launched',
+        { dispatchId: dispatch.id, lessonId: lesson2004, attemptId, learnerId: 'u-1', portal: 'acme.lms.example', resumed: false },
+      ],
+      [
+        'dispatch.launched',
+        { dispatchId: dispatch.id, lessonId: lesson2004, attemptId, learnerId: 'u-1', portal: 'acme.lms.example', resumed: true },
+      ],
+    ]);
+  });
+
+  it('stops launches and runtime calls while disabled, and for good once revoked', async () => {
+    const dispatch = await create('/dispatches', { lessonId: lesson12 });
+    const { attemptId, token } = (await launch(dispatch)).json();
+    const native = (await send('POST', '/courses/course_12/attempts', { learnerId: 'u-1' })).json().attemptId;
+    expect((await commit(attemptId, token)).statusCode).toBe(200);
+
+    expect((await send('PATCH', `/dispatches/${dispatch.id}`, { enabled: false })).json().status).toBe('disabled');
+    const blocked = await commit(attemptId, token);
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json()).toMatchObject({ code: 'dispatch_inactive', details: { dispatchId: dispatch.id, status: 'disabled' } });
+    expect((await launch(dispatch)).json()).toMatchObject({ code: 'dispatch_inactive' });
+    expect((await send('POST', `/attempts/${native}/commit`, { values: {} })).statusCode).toBe(200);
+
+    await send('PATCH', `/dispatches/${dispatch.id}`, { enabled: true });
+    expect((await commit(attemptId, token)).statusCode).toBe(200);
+
+    const revoked = await send('DELETE', `/dispatches/${dispatch.id}`);
+    expect(revoked.statusCode).toBe(200);
+    expect(revoked.json()).toMatchObject({ status: 'revoked', revokedAt: expect.any(String) });
+    expect((await send('DELETE', `/dispatches/${dispatch.id}`)).statusCode).toBe(200);
+    for (const res of [
+      await commit(attemptId, token),
+      await app.inject({ method: 'GET', url: `/api/v1/attempts/${attemptId}/runtime`, headers: { authorization: `Bearer ${token}` } }),
+      await launch(dispatch),
+    ]) {
+      expect(res.statusCode).toBe(403);
+      expect(res.json().details).toEqual({ dispatchId: dispatch.id, status: 'revoked' });
+    }
+    expect((await send('PATCH', `/dispatches/${dispatch.id}`, { enabled: true })).json().code).toBe('dispatch_revoked');
+    expect((await send('GET', `/dispatches/${dispatch.id}/download`)).statusCode).toBe(409);
+    expect(events.filter((e) => e.type === 'dispatch.revoked')).toHaveLength(1);
+  });
+
+  it('enforces the key, allowed domains, registration limit and expiry', async () => {
+    const dispatch = await create('/dispatches', {
+      lessonId: lesson12,
+      allowedDomains: ['LMS.example', 'lms.example'],
+      maxRegistrations: 1,
+    });
+    expect(dispatch.allowedDomains).toEqual(['lms.example']);
+
+    expect((await launch({ ...dispatch, key: 'dk_wrong' })).statusCode).toBe(401);
+    expect((await launch({ ...dispatch, id: 'missing' })).statusCode).toBe(404);
+    const elsewhere = await launch(dispatch, 'u-1', { origin: 'https://lms.example.evil.test' });
+    expect(elsewhere.statusCode).toBe(403);
+    expect(elsewhere.json()).toMatchObject({ code: 'domain_not_allowed', details: { portal: 'lms.example.evil.test' } });
+    expect((await launch(dispatch, 'u-1', {})).json().code).toBe('domain_not_allowed');
+    expect((await launch(dispatch, 'u-1', { referer: 'https://lms.example/course/7' })).statusCode).toBe(201);
+
+    expect((await launch(dispatch, 'u-1')).statusCode).toBe(200);
+    const full = await launch(dispatch, 'u-2');
+    expect(full.statusCode).toBe(403);
+    expect(full.json()).toMatchObject({ code: 'registration_limit_reached', details: { maxRegistrations: 1 } });
+    await send('PATCH', `/dispatches/${dispatch.id}`, { maxRegistrations: null });
+    expect((await launch(dispatch, 'u-2')).statusCode).toBe(201);
+
+    const rotated = (await send('PATCH', `/dispatches/${dispatch.id}`, { rotateKey: true })).json();
+    expect(rotated.key).not.toBe(dispatch.key);
+    expect((await launch(dispatch)).statusCode).toBe(401);
+    expect((await launch(rotated)).statusCode).toBe(200);
+
+    db.tables.dispatches[0]!.expiresAt = new Date(Date.now() - 1000);
+    expect((await launch(rotated)).json()).toMatchObject({ code: 'dispatch_inactive', details: { status: 'expired' } });
+    expect((await send('GET', `/dispatches?lessonId=${lesson12}`)).json().data).toEqual([
+      expect.objectContaining({ id: dispatch.id, status: 'expired', registrations: 2 }),
+    ]);
+  });
+
+  it('validates requests and drops dispatches with their lesson', async () => {
+    const bad = [
+      {},
+      { lessonId: lesson12, allowedDomains: 'lms.example' },
+      { lessonId: lesson12, allowedDomains: ['https://lms.example'] },
+      { lessonId: lesson12, maxRegistrations: 0 },
+      { lessonId: lesson12, maxRegistrations: 1.5 },
+      { lessonId: lesson12, expiresAt: '2001-01-01T00:00:00Z' },
+    ];
+    for (const payload of bad) {
+      const res = await send('POST', '/dispatches', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await send('POST', '/dispatches', { lessonId: 'missing' })).json().code).toBe('lesson_not_found');
+    expect((await app.inject({ method: 'GET', url: '/api/v1/dispatches' })).statusCode).toBe(401);
+
+    const dispatch = await create('/dispatches', { lessonId: lesson12 });
+    expect((await send('PATCH', `/dispatches/${dispatch.id}`, { enabled: 'no' })).statusCode).toBe(400);
+    expect((await send('PATCH', `/dispatches/${dispatch.id}`, { rotateKey: 1 })).statusCode).toBe(400);
+    expect((await send('PATCH', '/dispatches/missing', { enabled: false })).statusCode).toBe(404);
+    expect((await launch(dispatch, ' ')).statusCode).toBe(400);
+    const { attemptId } = (await launch(dispatch)).json();
+
+    expect((await send('DELETE', `/lessons/${lesson12}`)).statusCode).toBe(204);
+    expect((await send('GET', `/dispatches/${dispatch.id}`)).statusCode).toBe(404);
+    expect(db.tables.attempts.find((a) => a.id === attemptId)).toMatchObject({ dispatchId: null });
+  });
+});

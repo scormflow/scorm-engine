@@ -31,6 +31,7 @@ export interface MemoryDb {
     entitlements: Row[];
     exams: Row[];
     examAttempts: Row[];
+    dispatches: Row[];
   };
 }
 
@@ -61,6 +62,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     entitlements: [],
     exams: [],
     examAttempts: [],
+    dispatches: [],
   };
 
   // Relations each model can expand through select/include.
@@ -74,6 +76,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       learner: (a) => tables.learners.find((l) => l.id === a.learnerId) ?? null,
       courseVersion: (a) => tables.courseVersions.find((v) => v.id === a.courseVersionId) ?? null,
       sco: (a) => tables.scos.find((s) => s.id === a.scoId) ?? null,
+      dispatch: (a) => tables.dispatches.find((d) => d.id === a.dispatchId) ?? null,
       objectives: (a) => sortBy(tables.objectives.filter((o) => o.attemptId === a.id), 'index'),
       interactions: (a) => sortBy(tables.interactions.filter((i) => i.attemptId === a.id), 'index'),
     },
@@ -89,6 +92,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     },
     lesson: {
       chapter: (l) => tables.chapters.find((c) => c.id === l.chapterId) ?? null,
+      course: (l) => tables.courses.find((c) => c.id === l.courseId) ?? null,
     },
   };
   const relationModel: Record<string, string> = { chapters: 'chapter', lessons: 'lesson', exams: 'exam' };
@@ -227,10 +231,13 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     keep(tables.exams, (e) => e.chapterId === chapterId);
   }
 
-  // Attempt.lesson is onDelete: SetNull.
+  // Attempt.lesson is onDelete: SetNull; Dispatch.lesson cascades, and Attempt.dispatch is SetNull.
   function detachLessons(lessonIds: string[]) {
+    const dispatchIds = tables.dispatches.filter((d) => lessonIds.includes(d.lessonId)).map((d) => d.id);
+    keep(tables.dispatches, (d) => dispatchIds.includes(d.id));
     for (const attempt of tables.attempts) {
       if (lessonIds.includes(attempt.lessonId)) attempt.lessonId = null;
+      if (dispatchIds.includes(attempt.dispatchId)) attempt.dispatchId = null;
     }
   }
 
@@ -284,6 +291,8 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       scoId: null,
       courseVersionId: null,
       lessonId: null,
+      dispatchId: null,
+      portal: null,
       status: 'IN_PROGRESS',
       lessonStatus: 'NOT_ATTEMPTED',
       completionStatus: 'NOT_ATTEMPTED',
@@ -364,6 +373,13 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       id: randomUUID(),
       attemptId: null,
       submittedAt: now(),
+    })),
+    dispatch: table('dispatch', tables.dispatches, () => ({
+      id: randomUUID(),
+      enabled: true,
+      revokedAt: null,
+      createdAt: now(),
+      updatedAt: now(),
     })),
   };
   client.$transaction = async (fn: (tx: unknown) => unknown) => fn(client);

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { PrismaClient } from '../../db/client.js';
+import { createDispatchService, DispatchError } from '../../dispatch/index.js';
 import { createEntitlementService, EntitlementError, type LessonAccess } from '../../entitlements/index.js';
 import { ExamError, type ExamService } from '../../exams/index.js';
 import {
@@ -69,11 +70,20 @@ export function attemptsRoutes(deps: AttemptsRouteDeps): FastifyPluginAsync {
   const { prisma } = deps;
   const validationMode: ValidationMode = deps.validationMode ?? 'lenient';
   const entitlements = createEntitlementService({ prisma });
+  const dispatches = createDispatchService({ prisma });
 
-  /** Runtime calls stop once a paid lesson's entitlement is revoked or expires mid-attempt. */
+  /**
+   * Runtime calls stop once a paid lesson's entitlement is revoked or expires
+   * mid-attempt, or once the dispatch an external LMS launched through is.
+   */
   async function requireUnlocked(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
     const access = await entitlements.attemptAccess(req.tenantId, req.params.id);
     if (access && !access.allowed) return reply.code(403).send(lockedBody(access));
+    try {
+      await dispatches.checkAttempt(req.tenantId, req.params.id);
+    } catch (err) {
+      return handleServiceError(err, reply);
+    }
   }
 
   return async function (app: FastifyInstance): Promise<void> {
@@ -295,7 +305,7 @@ function handleServiceError(err: unknown, reply: import('fastify').FastifyReply)
   if (err instanceof AttemptServiceError || err instanceof EntitlementError) {
     return reply.code(err.status).send({ code: err.code, message: err.message });
   }
-  if (err instanceof ExamError) {
+  if (err instanceof ExamError || err instanceof DispatchError) {
     return reply
       .code(err.status)
       .send({ code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });

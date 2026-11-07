@@ -53,6 +53,9 @@ export interface StartAttemptInput {
   restart?: boolean | undefined;
   /** The lesson being launched; recorded so runtime calls can re-check its entitlement. */
   lessonId?: string | undefined;
+  /** The dispatch an external LMS launched through, and the hostname it launched from. */
+  dispatchId?: string | undefined;
+  portal?: string | null | undefined;
   /** Told about a newly created attempt (`attempt.started`). */
   events?: EventSink | undefined;
 }
@@ -177,6 +180,8 @@ export async function startOrResumeAttempt(
       // Pin the live release so a later publish or rollback can't swap content mid-attempt.
       courseVersionId: course.currentVersionId ?? null,
       lessonId: input.lessonId ?? null,
+      dispatchId: input.dispatchId ?? null,
+      portal: input.portal ?? null,
       status: 'IN_PROGRESS',
       totalTimeSeconds: priorTotalSeconds,
     },

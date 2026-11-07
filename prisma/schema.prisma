@@ -34,6 +34,7 @@ model Tenant {
   entitlements      Entitlement[]
   exams             Exam[]
   examAttempts      ExamAttempt[]
+  dispatches        Dispatch[]
 }
 
 model ApiKey {
@@ -210,10 +211,38 @@ model Lesson {
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   course  Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
 
-  attempts Attempt[]
+  attempts   Attempt[]
+  dispatches Dispatch[]
 
   @@index([chapterId, position])
   @@index([courseId])
+}
+
+/// A lesson re-exported as a thin SCORM package for a third-party LMS. The
+/// package holds no content: launches from that LMS run here as attempts
+/// tagged with the dispatch, so disabling or revoking it cuts them off.
+model Dispatch {
+  id               String    @id @default(cuid())
+  tenantId         String
+  lessonId         String
+  /// Embedded in the downloaded package; launches must present it.
+  key              String    @unique
+  /// Hostnames (and their subdomains) the package may be launched from; empty for any.
+  allowedDomains   String[]
+  /// Distinct learners allowed to launch; null for unlimited.
+  maxRegistrations Int?
+  expiresAt        DateTime?
+  enabled          Boolean   @default(true)
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lesson   Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  attempts Attempt[]
+
+  @@index([tenantId])
+  @@index([lessonId])
 }
 
 enum EntitlementStatus {
@@ -391,11 +420,17 @@ model Attempt {
   /// entitlement, so revoking a grant also stops attempts already in flight.
   lessonId String?
 
+  /// The dispatch an external LMS launched this attempt through, and the
+  /// hostname it was launched from.
+  dispatchId String?
+  portal     String?
+
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   course        Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
   courseVersion CourseVersion? @relation(fields: [courseVersionId], references: [id], onDelete: SetNull)
   lesson        Lesson?        @relation(fields: [lessonId], references: [id], onDelete: SetNull)
-  learner      Learner       @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  dispatch      Dispatch?      @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  learner     Learner       @relation(fields: [learnerId], references: [id], onDelete: Cascade)
   sco          Sco?          @relation(fields: [scoId], references: [id], onDelete: SetNull)
   interactions Interaction[]
   objectives   Objective[]
@@ -407,6 +442,7 @@ model Attempt {
   @@index([courseId])
   @@index([learnerId])
   @@index([tenantId, courseId, learnerId])
+  @@index([dispatchId])
 }
 
 /// A completion certificate, issued at most once per attempt, or once per

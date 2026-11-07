@@ -74,6 +74,13 @@ export function attemptCookie(token: string, secure: boolean): string {
   return secure ? `${base}; Secure; SameSite=None; Partitioned` : `${base}; SameSite=Lax`;
 }
 
+/** The engine's `/api/v1` base URL as the client reached it. */
+export function baseUrl(req: { protocol: string; headers: Record<string, unknown> }): string {
+  const host = req.headers['host'];
+  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
+  return `${proto}://${host}/api/v1`;
+}
+
 /** Whether the client reached us over HTTPS (directly or via a proxy). */
 export function isSecureRequest(req: { protocol: string; headers: Record<string, unknown> }): boolean {
   const forwarded = req.headers['x-forwarded-proto'];

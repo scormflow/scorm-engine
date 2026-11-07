@@ -18,7 +18,9 @@ function fakeDocument(extra: Record<string, unknown> = {}) {
   return Object.assign(new EventTarget(), { visibilityState: 'visible', readyState: 'complete' }, extra);
 }
 
-function boot(opts: { version?: string; replay?: BridgeReplayConfig; status?: number } = {}) {
+function boot(
+  opts: { version?: string; replay?: BridgeReplayConfig; status?: number; mirror?: boolean; parent?: object } = {},
+) {
   const calls: FetchCall[] = [];
   let status = opts.status ?? 200;
   const fetch = vi.fn(async (url: string, init: any) => {
@@ -34,6 +36,7 @@ function boot(opts: { version?: string; replay?: BridgeReplayConfig; status?: nu
   });
   const window: any = Object.assign(new EventTarget(), {
     document,
+    parent: opts.parent,
     __SCORMFLOW__: {
       apiBase: 'https://engine.test/api/v1/',
       attemptId: 'att_1',
@@ -41,6 +44,7 @@ function boot(opts: { version?: string; replay?: BridgeReplayConfig; status?: nu
       version: opts.version ?? 'SCORM_2004_4',
       cmi: { 'cmi.location': 'p1' },
       ...(opts.replay ? { replay: opts.replay } : {}),
+      ...(opts.mirror ? { mirror: true } : {}),
     },
   });
 
@@ -102,6 +106,28 @@ describe('runtime bridge', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://engine.test/api/v1/attempts/att_1/commit');
     expect(calls[0]!.body).toEqual({ values: { 'cmi.location': 'p2' }, terminate: false });
+  });
+
+  it('mirrors commits to the parent window only when asked to', async () => {
+    const posted: unknown[] = [];
+    const parent = { postMessage: (msg: unknown, origin: string) => posted.push([msg, origin]) };
+    const plain = boot({ parent });
+    plain.api.Initialize('');
+    plain.api.SetValue('cmi.location', 'p2');
+    plain.api.Commit('');
+    expect(posted).toEqual([]);
+
+    const { api, calls } = boot({ parent, mirror: true });
+    api.Initialize('');
+    api.SetValue('cmi.completion_status', 'completed');
+    api.Commit('');
+    api.Terminate('');
+    await settle();
+    expect(posted).toEqual([
+      [{ source: 'scormflow', type: 'commit', values: { 'cmi.completion_status': 'completed' }, terminate: false }, '*'],
+      [{ source: 'scormflow', type: 'commit', values: {}, terminate: true }, '*'],
+    ]);
+    expect(calls).toHaveLength(2);
   });
 
   it('records nothing without a replay config', async () => {

@@ -23,6 +23,7 @@ import { certificateRoutes } from './routes/certificates.js';
 import { topicRoutes } from './routes/topics.js';
 import { entitlementRoutes } from './routes/entitlements.js';
 import { examRoutes } from './routes/exams.js';
+import { dispatchRoutes } from './routes/dispatches.js';
 import { CertificateIssuer } from '../certificates/index.js';
 import { createTopicCompletionService } from '../topics/index.js';
 import { createExamService } from '../exams/index.js';
@@ -178,6 +179,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(topicRoutes({ prisma, completions }));
       await api.register(entitlementRoutes({ prisma, events }));
       await api.register(examRoutes({ prisma, events, completions }));
+      await api.register(dispatchRoutes({ prisma, env, events }));
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
         attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates, completions, exams }),

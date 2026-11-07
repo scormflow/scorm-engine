@@ -36,6 +36,12 @@ export interface BridgeConfig {
   cmi: Record<string, unknown>;
   /** Present only when the host opted in to capture. */
   replay?: BridgeReplayConfig;
+  /**
+   * Also post every commit to the parent window as
+   * `{ source: 'scormflow', type: 'commit', values, terminate }`, so a SCORM
+   * dispatch loader can replay it into the LMS that launched it.
+   */
+  mirror?: boolean;
 }
 
 export interface PlayerPageOptions extends BridgeConfig {
@@ -94,6 +100,9 @@ export function renderRuntimeBridge(): string {
   function hasDirty() { for (var k in dirty) return true; return false; }
 
   function send(values, terminate) {
+    if (cfg.mirror && window.parent !== window) {
+      window.parent.postMessage({ source: "scormflow", type: "commit", values: values, terminate: !!terminate }, "*");
+    }
     return fetch(apiBase + "/attempts/" + encodeURIComponent(attemptId) + "/commit", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
@@ -347,6 +356,7 @@ export function renderPlayerPage(opts: PlayerPageOptions): string {
     version: opts.version,
     cmi: opts.cmi,
     ...(opts.replay ? { replay: opts.replay } : {}),
+    ...(opts.mirror ? { mirror: true } : {}),
   };
   const bg = opts.theme === 'light' ? '#ffffff' : '#0b0d12';
 

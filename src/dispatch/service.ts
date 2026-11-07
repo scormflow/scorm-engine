@@ -1,0 +1,315 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+import type { Dispatch, PrismaClient } from '@prisma/client';
+
+import { SPEC_VERSION, startOrResumeAttempt, type StartedAttempt } from '../tracking/index.js';
+import type { EventSink } from '../webhooks/events.js';
+import { buildWrapperPackage } from './package.js';
+
+/**
+ * SCORM dispatch: a lesson re-exported for a third-party LMS.
+ *
+ * The downloaded package carries only the dispatch id and key; every launch
+ * from the external LMS comes back here, so the engine tracks it like a
+ * native attempt and can cut it off at any time.
+ */
+
+export class DispatchError extends Error {
+  constructor(
+    public readonly status: 400 | 401 | 403 | 404 | 409,
+    public readonly code: string,
+    message: string,
+    public readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'DispatchError';
+  }
+}
+
+export interface DispatchDeps {
+  prisma: PrismaClient;
+  events?: EventSink | undefined;
+}
+
+export type DispatchStatus = 'active' | 'disabled' | 'expired' | 'revoked';
+
+export interface DispatchView {
+  id: string;
+  lessonId: string;
+  key: string;
+  status: DispatchStatus;
+  enabled: boolean;
+  allowedDomains: string[];
+  maxRegistrations: number | null;
+  /** Distinct learners who have launched through the dispatch. */
+  registrations: number;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DispatchLaunch {
+  tenantId: string;
+  dispatchId: string;
+  started: StartedAttempt;
+}
+
+type Body = Record<string, unknown> | null | undefined;
+
+const MAX_DOMAINS = 50;
+const MAX_LEARNER_ID = 255;
+const HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+
+export function createDispatchService(deps: DispatchDeps) {
+  const { prisma } = deps;
+
+  async function find(tenantId: string, id: string): Promise<Dispatch> {
+    const dispatch = await prisma.dispatch.findFirst({ where: { id, tenantId } });
+    if (!dispatch) throw new DispatchError(404, 'dispatch_not_found', 'Dispatch not found');
+    return dispatch;
+  }
+
+  async function registrations(dispatchId: string): Promise<number> {
+    const attempts = await prisma.attempt.findMany({ where: { dispatchId }, select: { learnerId: true } });
+    return new Set(attempts.map((a) => a.learnerId)).size;
+  }
+
+  async function view(dispatch: Dispatch): Promise<DispatchView> {
+    return toView(dispatch, await registrations(dispatch.id));
+  }
+
+  return {
+    async create(tenantId: string, body: Body): Promise<DispatchView> {
+      const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
+      if (!lessonId) throw new DispatchError(400, 'invalid_request', 'lessonId is required');
+      const allowedDomains = readAllowedDomains(body?.allowedDomains ?? []);
+      const maxRegistrations = readMaxRegistrations(body?.maxRegistrations);
+      const expiresAt = readExpiresAt(body?.expiresAt);
+      const lesson = await prisma.lesson.findFirst({ where: { id: lessonId, tenantId }, select: { id: true } });
+      if (!lesson) throw new DispatchError(404, 'lesson_not_found', 'Lesson not found');
+
+      const created = await prisma.dispatch.create({
+        data: { tenantId, lessonId: lesson.id, key: newKey(), allowedDomains, maxRegistrations, expiresAt },
+      });
+      const result = toView(created, 0);
+      deps.events?.emit(tenantId, 'dispatch.created', { dispatchId: result.id, lessonId: result.lessonId });
+      return result;
+    },
+
+    async list(tenantId: string, query: { lessonId?: string | undefined }): Promise<{ data: DispatchView[] }> {
+      const dispatches = await prisma.dispatch.findMany({
+        where: { tenantId, ...(query.lessonId ? { lessonId: query.lessonId } : {}) },
+        orderBy: { createdAt: 'desc' },
+      });
+      return { data: await Promise.all(dispatches.map(view)) };
+    },
+
+    async get(tenantId: string, id: string): Promise<DispatchView> {
+      return view(await find(tenantId, id));
+    },
+
+    async update(tenantId: string, id: string, body: Body): Promise<DispatchView> {
+      const dispatch = await find(tenantId, id);
+      if (dispatch.revokedAt) throw new DispatchError(409, 'dispatch_revoked', 'A revoked dispatch cannot be changed');
+      const data: Partial<Pick<Dispatch, 'enabled' | 'allowedDomains' | 'maxRegistrations' | 'expiresAt' | 'key'>> = {};
+      if (body?.enabled !== undefined) {
+        if (typeof body.enabled !== 'boolean') throw new DispatchError(400, 'invalid_request', 'enabled must be a boolean');
+        data.enabled = body.enabled;
+      }
+      if (body?.allowedDomains !== undefined) data.allowedDomains = readAllowedDomains(body.allowedDomains);
+      if (body?.maxRegistrations !== undefined) data.maxRegistrations = readMaxRegistrations(body.maxRegistrations);
+      if (body?.expiresAt !== undefined) data.expiresAt = readExpiresAt(body.expiresAt);
+      if (body?.rotateKey !== undefined) {
+        if (typeof body.rotateKey !== 'boolean') {
+          throw new DispatchError(400, 'invalid_request', 'rotateKey must be a boolean');
+        }
+        if (body.rotateKey) data.key = newKey();
+      }
+      return view(await prisma.dispatch.update({ where: { id: dispatch.id }, data }));
+    },
+
+    async revoke(tenantId: string, id: string): Promise<DispatchView> {
+      const dispatch = await find(tenantId, id);
+      if (dispatch.revokedAt) return view(dispatch);
+      const revoked = await view(
+        await prisma.dispatch.update({ where: { id: dispatch.id }, data: { revokedAt: new Date() } }),
+      );
+      deps.events?.emit(tenantId, 'dispatch.revoked', { dispatchId: revoked.id, lessonId: revoked.lessonId });
+      return revoked;
+    },
+
+    /** The package to upload to the external LMS, pointing launches at `apiBase`. */
+    async download(tenantId: string, id: string, apiBase: string): Promise<{ filename: string; body: Buffer }> {
+      const dispatch = await find(tenantId, id);
+      if (dispatch.revokedAt) {
+        throw new DispatchError(409, 'dispatch_revoked', 'A revoked dispatch cannot be downloaded');
+      }
+      const lesson = await prisma.lesson.findUniqueOrThrow({
+        where: { id: dispatch.lessonId },
+        select: { title: true, course: { select: { scormVersion: true } } },
+      });
+      return {
+        filename: `dispatch-${dispatch.id}.zip`,
+        body: buildWrapperPackage({
+          dispatchId: dispatch.id,
+          key: dispatch.key,
+          apiBase,
+          title: lesson.title,
+          version: SPEC_VERSION[lesson.course.scormVersion] ?? 'SCORM_1_2',
+        }),
+      };
+    },
+
+    /**
+     * Start or resume an attempt for a learner of the external LMS. `portal` is
+     * the hostname the package was launched from (null when the browser didn't
+     * say).
+     */
+    async launch(id: string, body: Body, portal: string | null): Promise<DispatchLaunch> {
+      const dispatch = await prisma.dispatch.findUnique({ where: { id } });
+      if (!dispatch) throw new DispatchError(404, 'dispatch_not_found', 'Dispatch not found');
+      if (typeof body?.key !== 'string' || !sameKey(body.key, dispatch.key)) {
+        throw new DispatchError(401, 'unauthorized', 'Invalid dispatch key');
+      }
+      const status = statusOf(dispatch, new Date());
+      if (status !== 'active') throw inactive(dispatch.id, status);
+      if (!domainAllowed(dispatch.allowedDomains, portal)) {
+        throw new DispatchError(403, 'domain_not_allowed', 'This dispatch cannot be launched from this site', {
+          dispatchId: dispatch.id,
+          portal,
+        });
+      }
+      const learnerId = typeof body.learnerId === 'string' ? body.learnerId.trim() : '';
+      if (!learnerId || learnerId.length > MAX_LEARNER_ID) {
+        throw new DispatchError(400, 'invalid_request', `learnerId must be 1–${MAX_LEARNER_ID} characters`);
+      }
+      const learnerName = typeof body.learnerName === 'string' && body.learnerName ? body.learnerName : undefined;
+
+      // Learner ids are only unique within the external LMS, so each dispatch
+      // gets its own learners.
+      const externalId = `${dispatch.id}:${learnerId}`;
+      if (dispatch.maxRegistrations !== null) {
+        const known = await prisma.learner.findFirst({
+          where: { tenantId: dispatch.tenantId, externalId },
+          select: { id: true },
+        });
+        if (!known && (await registrations(dispatch.id)) >= dispatch.maxRegistrations) {
+          throw new DispatchError(403, 'registration_limit_reached', 'This dispatch has no registrations left', {
+            dispatchId: dispatch.id,
+            maxRegistrations: dispatch.maxRegistrations,
+          });
+        }
+      }
+
+      const lesson = await prisma.lesson.findUniqueOrThrow({
+        where: { id: dispatch.lessonId },
+        select: { courseId: true },
+      });
+      const started = await startOrResumeAttempt(
+        {
+          tenantId: dispatch.tenantId,
+          courseId: lesson.courseId,
+          learnerExternalId: externalId,
+          learnerName,
+          dispatchId: dispatch.id,
+          portal,
+          events: deps.events,
+        },
+        prisma,
+      );
+      deps.events?.emit(dispatch.tenantId, 'dispatch.launched', {
+        dispatchId: dispatch.id,
+        lessonId: dispatch.lessonId,
+        attemptId: started.attemptId,
+        learnerId,
+        portal,
+        resumed: started.resumed,
+      });
+      return { tenantId: dispatch.tenantId, dispatchId: dispatch.id, started };
+    },
+
+    /** Runtime calls on a dispatched attempt stop once its dispatch is no longer active. */
+    async checkAttempt(tenantId: string, attemptId: string): Promise<void> {
+      const attempt = await prisma.attempt.findFirst({
+        where: { id: attemptId, tenantId },
+        select: { dispatch: true },
+      });
+      if (!attempt?.dispatch) return;
+      const status = statusOf(attempt.dispatch, new Date());
+      if (status !== 'active') throw inactive(attempt.dispatch.id, status);
+    },
+  };
+}
+
+export type DispatchService = ReturnType<typeof createDispatchService>;
+
+function statusOf(dispatch: Dispatch, now: Date): DispatchStatus {
+  if (dispatch.revokedAt) return 'revoked';
+  if (!dispatch.enabled) return 'disabled';
+  return dispatch.expiresAt && dispatch.expiresAt <= now ? 'expired' : 'active';
+}
+
+function inactive(dispatchId: string, status: DispatchStatus): DispatchError {
+  return new DispatchError(403, 'dispatch_inactive', `This dispatch is ${status}`, { dispatchId, status });
+}
+
+function domainAllowed(allowed: string[], portal: string | null): boolean {
+  if (allowed.length === 0) return true;
+  return portal !== null && allowed.some((domain) => portal === domain || portal.endsWith(`.${domain}`));
+}
+
+function newKey(): string {
+  return `dk_${randomBytes(24).toString('base64url')}`;
+}
+
+function sameKey(given: string, expected: string): boolean {
+  const digest = (key: string) => createHash('sha256').update(key).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
+function readAllowedDomains(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_DOMAINS) {
+    throw new DispatchError(400, 'invalid_request', `allowedDomains must be an array of at most ${MAX_DOMAINS} hostnames`);
+  }
+  const domains = value.map((d) => (typeof d === 'string' ? d.trim().toLowerCase() : ''));
+  const bad = domains.find((d) => !HOSTNAME.test(d) || d.length > 253);
+  if (bad !== undefined) {
+    throw new DispatchError(400, 'invalid_request', `allowedDomains: "${bad}" is not a hostname`);
+  }
+  return [...new Set(domains)];
+}
+
+function readMaxRegistrations(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new DispatchError(400, 'invalid_request', 'maxRegistrations must be a positive integer or null');
+  }
+  return value;
+}
+
+function readExpiresAt(value: unknown): Date | null {
+  if (value === undefined || value === null) return null;
+  const date = typeof value === 'string' ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime()) || date <= new Date()) {
+    throw new DispatchError(400, 'invalid_request', 'expiresAt must be a future ISO 8601 date-time or null');
+  }
+  return date;
+}
+
+function toView(dispatch: Dispatch, registrations: number): DispatchView {
+  return {
+    id: dispatch.id,
+    lessonId: dispatch.lessonId,
+    key: dispatch.key,
+    status: statusOf(dispatch, new Date()),
+    enabled: dispatch.enabled,
+    allowedDomains: dispatch.allowedDomains,
+    maxRegistrations: dispatch.maxRegistrations,
+    registrations,
+    expiresAt: dispatch.expiresAt?.toISOString() ?? null,
+    revokedAt: dispatch.revokedAt?.toISOString() ?? null,
+    createdAt: dispatch.createdAt.toISOString(),
+    updatedAt: dispatch.updatedAt.toISOString(),
+  };
+}
