@@ -96,12 +96,17 @@ POST   /api/v1/exams/:id/attempts             Submit answers → graded attempt
 GET    /api/v1/exams/:id/attempts             Graded attempts, newest first (?learnerId)
 
 POST   /api/v1/dispatches                     Dispatch a lesson to an external LMS (domains, limits, expiry)
-GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId)
+GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId, ?groupId)
 GET    /api/v1/dispatches/:id                 A dispatch with its registration count
 PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, rotate the key
 DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
 GET    /api/v1/dispatches/:id/download        The SCORM package to upload to that LMS
 POST   /api/v1/dispatches/:id/launch          Called by the package (dispatch key, no API key)
+POST   /api/v1/dispatch-groups                Group a lesson's dispatches to many portals
+GET    /api/v1/dispatch-groups                Groups, newest first (?lessonId)
+GET    /api/v1/dispatch-groups/:id            A group with its dispatch counts
+PATCH  /api/v1/dispatch-groups/:id            Rename; enable / disable / re-key every dispatch in it
+DELETE /api/v1/dispatch-groups/:id            Revoke every dispatch in the group
 
 POST   /api/v1/courses/:id/attempts           Start or resume a learner attempt
 GET    /api/v1/attempts/:id                   Attempt state (objectives, interactions)
@@ -118,6 +123,8 @@ GET    /api/v1/analytics/trends               Daily started/completed/passed/fai
 GET    /api/v1/analytics/courses/:id
 GET    /api/v1/analytics/courses/:id/scores   Score histogram + mean/median (?bins=10)
 GET    /api/v1/analytics/learners/:id
+GET    /api/v1/analytics/dispatches/:id       One portal: users, avg completion %, certificates
+GET    /api/v1/analytics/dispatch-groups/:id  Totals + per-portal leaderboard across a group
 
 GET    /api/v1/xapi/about                     LRS version discovery (unauthenticated)
 POST   /api/v1/xapi/statements                Store one statement or a batch
@@ -376,6 +383,14 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
   before. A new learner past `maxRegistrations` gets `403
   registration_limit_reached`; a launch from outside `allowedDomains` gets `403
   domain_not_allowed`.
+- To roll one lesson out to many portals, create a dispatch group and one
+  dispatch per portal with its `groupId`. `PATCH /dispatch-groups/:id` with
+  `enabled` or `rotateKeys: true` applies to every dispatch in it that isn't
+  revoked; `DELETE` revokes them all.
+- `GET /analytics/dispatches/:id` reports a portal's `users`, `avgCompletionPct`
+  (each learner's best attempt: 100 once completed, else `progress_measure`)
+  and `certificatesIssued`; `GET /analytics/dispatch-groups/:id` adds totals
+  across the group and lists the portals busiest first.
 
 ### xAPI attachments
 
@@ -453,7 +468,8 @@ success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`, `certificate.reissued`; `entitlement.granted`, `entitlement.revoked`;
 `exam.passed`, `exam.failed` (each graded submission or finished package exam attempt); `lesson.completed`,
 `chapter.completed`, `topic.completed` (once per learner); `dispatch.created`, `dispatch.launched`
-(every launch from the external LMS, with `portal` and `resumed`), `dispatch.revoked`; `course.version.published`,
+(every launch from the external LMS, with `portal` and `resumed`), `dispatch.completed` (a dispatched
+attempt first completes without failing), `dispatch.revoked`; `course.version.published`,
 `course.version.rolled_back`; `cmi5.session.terminated`, `cmi5.session.abandoned`, `cmi5.au.waived`,
 `cmi5.block.satisfied`, `cmi5.course.satisfied`; `xapi.statement.stored` (once
 per newly stored LRS statement — including cmi5 and LMS-issued ones, never for a
@@ -796,7 +812,8 @@ Checkboxes reflect the actual state of `main`.
 - [x] Topic completion (lessons + exams), `lesson/chapter/topic.completed` and the topic certificate
 - [x] Exams delivered as their own SCORM package
 - [x] SCORM dispatch of a lesson to external LMSs (thin package, keyed launches, revoke / rotate / limits)
-- [ ] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
+- [x] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
+- [ ] Dispatch of a chapter or topic (SCORM collection)
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)

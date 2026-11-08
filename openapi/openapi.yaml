@@ -190,6 +190,11 @@ tags:
       or revoking a dispatch stops new launches and the runtime calls of
       attempts already running (`403 dispatch_inactive`); rotating the key
       breaks every copy of the package downloaded before.
+
+      A dispatch group ties together the dispatches of one lesson to many
+      portals: it disables, re-enables, re-keys or revokes them in one call,
+      and `/analytics/dispatch-groups/{groupId}` rolls their users,
+      completion and certificates up into totals and a per-portal leaderboard.
   - name: Replay
     description: |
       Session replay. An attempt's timeline is rebuilt on read from its commit
@@ -1272,6 +1277,9 @@ paths:
         - name: lessonId
           in: query
           schema: { type: string }
+        - name: groupId
+          in: query
+          schema: { type: string }
       responses:
         '200':
           description: The tenant's dispatches
@@ -1288,16 +1296,19 @@ paths:
     post:
       tags: [Dispatch]
       summary: Dispatch a lesson to an external LMS
-      description: Creates the dispatch with a new key. Emits `dispatch.created`.
+      description: |
+        Creates the dispatch with a new key. Emits `dispatch.created`. Either
+        `lessonId` or `groupId` is required; a dispatch in a group is of the
+        group's lesson.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [lessonId]
               properties:
                 lessonId: { type: string }
+                groupId: { type: string }
                 allowedDomains:
                   type: array
                   maxItems: 50
@@ -1454,6 +1465,102 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /dispatch-groups:
+    get:
+      tags: [Dispatch]
+      summary: List dispatch groups, newest first
+      parameters:
+        - name: lessonId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: The tenant's dispatch groups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/DispatchGroup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Dispatch]
+      summary: Create a group for dispatching a lesson to many portals
+      description: Add dispatches to it with `POST /dispatches` and `groupId`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lessonId, name]
+              properties:
+                lessonId: { type: string }
+                name: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '201':
+          description: The new group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /dispatch-groups/{groupId}:
+    parameters:
+      - $ref: '#/components/parameters/DispatchGroupId'
+    get:
+      tags: [Dispatch]
+      summary: Get a dispatch group
+      responses:
+        '200':
+          description: The group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchGroup' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Dispatch]
+      summary: Rename a group, or enable, disable or re-key all its dispatches
+      description: |
+        `enabled` and `rotateKeys: true` apply to every dispatch in the group
+        that isn't revoked; re-keyed packages must be downloaded again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                enabled: { type: boolean }
+                rotateKeys: { type: boolean }
+      responses:
+        '200':
+          description: The updated group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Dispatch]
+      summary: Revoke every dispatch in a group
+      description: |
+        Revokes each dispatch that isn't revoked yet, emitting
+        `dispatch.revoked` for each. The group is kept, and new dispatches can
+        still be added to it.
+      responses:
+        '200':
+          description: The group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchGroup' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /exams:
@@ -1962,6 +2069,34 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LearnerAnalytics' }
+
+  /analytics/dispatches/{dispatchId}:
+    parameters:
+      - $ref: '#/components/parameters/DispatchId'
+    get:
+      tags: [Analytics]
+      summary: Users, completion and certificates for one dispatch (one portal)
+      responses:
+        '200':
+          description: Dispatch analytics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchAnalytics' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analytics/dispatch-groups/{groupId}:
+    parameters:
+      - $ref: '#/components/parameters/DispatchGroupId'
+    get:
+      tags: [Analytics]
+      summary: Totals and a per-portal leaderboard across a dispatch group
+      responses:
+        '200':
+          description: Dispatch group analytics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispatchGroupAnalytics' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ─────────────────────────────────────────────────────────────────────────
   # LRS — xAPI 1.0.3
@@ -3574,6 +3709,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    DispatchGroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string }
     Limit:
       name: limit
       in: query
@@ -4758,6 +4898,7 @@ components:
       required:
         - id
         - lessonId
+        - groupId
         - key
         - status
         - enabled
@@ -4771,6 +4912,7 @@ components:
       properties:
         id: { type: string }
         lessonId: { type: string }
+        groupId: { type: [string, 'null'] }
         key:
           type: string
           description: Embedded in the downloaded package; launches must present it.
@@ -4792,6 +4934,80 @@ components:
         revokedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    DispatchGroup:
+      type: object
+      required: [id, lessonId, name, dispatches, active, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        lessonId: { type: string }
+        name: { type: string }
+        dispatches:
+          type: integer
+          minimum: 0
+          description: Dispatches in the group, revoked ones included.
+        active:
+          type: integer
+          minimum: 0
+          description: Dispatches in the group that can currently be launched.
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DispatchMetrics:
+      type: object
+      required: [dispatchId, portal, users, avgCompletionPct, certificatesIssued]
+      properties:
+        dispatchId: { type: string }
+        portal:
+          type: [string, 'null']
+          description: The hostname most launches came from; `null` until a launch reports one.
+        users:
+          type: integer
+          minimum: 0
+          description: Distinct learners who launched through the dispatch.
+        avgCompletionPct:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: |
+            Mean of each learner's best attempt: 100 once completed, else
+            `cmi.progress_measure` as a percentage (0 when not reported). One
+            decimal place.
+        certificatesIssued:
+          type: integer
+          minimum: 0
+          description: Learners holding a certificate that isn't revoked.
+    DispatchAnalytics:
+      allOf:
+        - $ref: '#/components/schemas/DispatchMetrics'
+        - type: object
+          required: [lessonId, groupId]
+          properties:
+            lessonId: { type: string }
+            groupId: { type: [string, 'null'] }
+    DispatchGroupAnalytics:
+      type: object
+      required: [groupId, lessonId, totals, portals]
+      properties:
+        groupId: { type: string }
+        lessonId: { type: string }
+        totals:
+          type: object
+          required: [portals, users, avgCompletionPct, certificatesIssued]
+          properties:
+            portals:
+              type: integer
+              minimum: 0
+              description: Dispatches in the group.
+            users: { type: integer, minimum: 0 }
+            avgCompletionPct:
+              type: number
+              minimum: 0
+              maximum: 100
+              description: Mean over every learner of every portal, not of the per-portal means.
+            certificatesIssued: { type: integer, minimum: 0 }
+        portals:
+          type: array
+          description: One entry per dispatch, most users first.
+          items: { $ref: '#/components/schemas/DispatchMetrics' }
     DispatchLaunch:
       type: object
       required: [attemptId, resumed, version, token, expiresAt, playUrl]
@@ -5312,6 +5528,7 @@ components:
         - exam.failed
         - dispatch.created
         - dispatch.launched
+        - dispatch.completed
         - dispatch.revoked
         - cmi5.session.terminated
         - cmi5.session.abandoned
