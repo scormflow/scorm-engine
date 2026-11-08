@@ -319,6 +319,8 @@ export async function recordCommit(
       cmiSnapshot: true,
       learner: { select: { externalId: true } },
       objectives: { select: { identifier: true, successStatus: true } },
+      dispatchId: true,
+      portal: true,
     },
   });
   if (!attempt) {
@@ -463,6 +465,17 @@ export async function recordCommit(
   }
   if (input.exams && finished) {
     await input.exams.afterAttemptFinished(attempt.tenantId, attempt.id);
+  }
+  if (input.events && attempt.dispatchId && isCertificateEligible(rollup) && !wasEligible) {
+    // Dispatched learners are `<dispatchId>:<learner id in the external LMS>`.
+    input.events.emit(attempt.tenantId, 'dispatch.completed', {
+      dispatchId: attempt.dispatchId,
+      attemptId: attempt.id,
+      courseId: attempt.courseId,
+      learnerId: attempt.learner?.externalId.slice(attempt.dispatchId.length + 1) ?? null,
+      portal: attempt.portal ?? null,
+      successStatus: rollup.successStatus,
+    });
   }
 
   return { suspended };

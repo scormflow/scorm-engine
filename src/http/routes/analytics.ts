@@ -6,6 +6,8 @@ import {
   MAX_TREND_DAYS,
   MIN_SCORE_BINS,
   getCourseAnalytics,
+  getDispatchAnalytics,
+  getDispatchGroupAnalytics,
   getLearnerAnalytics,
   getOverview,
   getScoreDistribution,
@@ -86,6 +88,30 @@ export function analyticsRoutes(deps: AnalyticsRouteDeps): FastifyPluginAsync {
         const analytics = await getLearnerAnalytics(req.tenantId, req.params.learnerId, prisma);
         if (!analytics) {
           return reply.code(404).send({ code: 'learner_not_found', message: 'Learner not found' });
+        }
+        return analytics;
+      },
+    );
+
+    app.get<{ Params: { dispatchId: string } }>(
+      '/dispatches/:dispatchId',
+      { preHandler: app.requireApiKey },
+      async (req, reply) => {
+        const analytics = await getDispatchAnalytics(req.tenantId, req.params.dispatchId, prisma);
+        if (!analytics) {
+          return reply.code(404).send({ code: 'dispatch_not_found', message: 'Dispatch not found' });
+        }
+        return analytics;
+      },
+    );
+
+    app.get<{ Params: { groupId: string } }>(
+      '/dispatch-groups/:groupId',
+      { preHandler: app.requireApiKey },
+      async (req, reply) => {
+        const analytics = await getDispatchGroupAnalytics(req.tenantId, req.params.groupId, prisma);
+        if (!analytics) {
+          return reply.code(404).send({ code: 'dispatch_group_not_found', message: 'Dispatch group not found' });
         }
         return analytics;
       },

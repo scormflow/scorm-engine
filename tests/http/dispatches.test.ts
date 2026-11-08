@@ -270,6 +270,89 @@ describe('dispatches', () => {
     ]);
   });
 
+  it('reports users, completion and certificates per portal and across a group', async () => {
+    const group = await create('/dispatch-groups', { lessonId: lesson2004, name: 'Fleet' });
+    const acme = await create('/dispatches', { groupId: group.id });
+    const globex = await create('/dispatches', { groupId: group.id });
+    const idle = await create('/dispatches', { groupId: group.id });
+    const commit2004 = (attempt: { attemptId: string; token: string }, values: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/attempts/${attempt.attemptId}/commit`,
+        headers: { authorization: `Bearer ${attempt.token}` },
+        payload: { values },
+      });
+
+    const ada = (await launch(acme, 'u-1')).json();
+    await commit2004(ada, { 'cmi.progress_measure': '0.4', 'cmi.completion_status': 'incomplete' });
+    await commit2004(ada, { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed' });
+    await commit2004(ada, { 'cmi.location': 'end' });
+    const bob = (await launch(acme, 'u-2')).json();
+    await commit2004(bob, { 'cmi.progress_measure': '0.5', 'cmi.completion_status': 'incomplete' });
+    await launch(globex, 'u-1', { referer: 'https://lms.globex.example/learn' });
+
+    const perPortal = await send('GET', `/analytics/dispatches/${acme.id}`);
+    expect(perPortal.statusCode).toBe(200);
+    expect(perPortal.json()).toEqual({
+      dispatchId: acme.id,
+      lessonId: lesson2004,
+      groupId: group.id,
+      portal: 'acme.lms.example',
+      users: 2,
+      avgCompletionPct: 75,
+      certificatesIssued: 1,
+    });
+
+    const fleet = (await send('GET', `/analytics/dispatch-groups/${group.id}`)).json();
+    expect(fleet).toEqual({
+      groupId: group.id,
+      lessonId: lesson2004,
+      totals: { portals: 3, users: 3, avgCompletionPct: 50, certificatesIssued: 1 },
+      portals: [
+        { dispatchId: acme.id, portal: 'acme.lms.example', users: 2, avgCompletionPct: 75, certificatesIssued: 1 },
+        { dispatchId: globex.id, portal: 'lms.globex.example', users: 1, avgCompletionPct: 0, certificatesIssued: 0 },
+        { dispatchId: idle.id, portal: null, users: 0, avgCompletionPct: 0, certificatesIssued: 0 },
+      ],
+    });
+
+    db.tables.certificates[0]!.revokedAt = new Date();
+    expect((await send('GET', `/analytics/dispatches/${acme.id}`)).json().certificatesIssued).toBe(0);
+
+    expect(events.filter((e) => e.type === 'dispatch.completed').map((e) => e.data)).toEqual([
+      {
+        dispatchId: acme.id,
+        attemptId: ada.attemptId,
+        courseId: 'course_2004',
+        learnerId: 'u-1',
+        portal: 'acme.lms.example',
+        successStatus: 'PASSED',
+      },
+    ]);
+  });
+
+  it('emits dispatch.completed only for dispatched attempts that complete without failing', async () => {
+    const dispatch = await create('/dispatches', { lessonId: lesson12 });
+    const failed = (await launch(dispatch, 'u-1')).json();
+    const passed = (await launch(dispatch, 'u-2')).json();
+    const native = (await send('POST', '/courses/course_12/attempts', { learnerId: 'u-3' })).json();
+    const status = (attemptId: string, token: string | undefined, value: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/attempts/${attemptId}/commit`,
+        headers: token ? { authorization: `Bearer ${token}` } : apiKey,
+        payload: { values: { 'cmi.core.lesson_status': value } },
+      });
+    await status(failed.attemptId, failed.token, 'failed');
+    await status(passed.attemptId, passed.token, 'passed');
+    await status(native.attemptId, undefined, 'passed');
+
+    expect(events.filter((e) => e.type === 'dispatch.completed').map((e) => e.data)).toEqual([
+      expect.objectContaining({ attemptId: passed.attemptId, learnerId: 'u-2', successStatus: 'PASSED' }),
+    ]);
+    expect((await send('GET', '/analytics/dispatches/missing')).json().code).toBe('dispatch_not_found');
+    expect((await send('GET', '/analytics/dispatch-groups/missing')).statusCode).toBe(404);
+  });
+
   it('validates dispatch groups', async () => {
     for (const payload of [{ name: 'x' }, { lessonId: lesson12 }, { lessonId: lesson12, name: 'x'.repeat(201) }]) {
       expect((await send('POST', '/dispatch-groups', payload)).statusCode, JSON.stringify(payload)).toBe(400);

@@ -36,6 +36,7 @@ export const WEBHOOK_EVENT_TYPES = [
   // SCORM dispatch: a lesson re-exported to a third-party LMS
   'dispatch.created',
   'dispatch.launched',
+  'dispatch.completed',
   'dispatch.revoked',
   // cmi5
   'cmi5.session.terminated',

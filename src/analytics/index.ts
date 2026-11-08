@@ -12,6 +12,8 @@ export type {
   CourseAnalytics,
   LearnerAnalytics,
 } from './service.js';
+export { getDispatchAnalytics, getDispatchGroupAnalytics } from './dispatches.js';
+export type { DispatchAnalytics, DispatchGroupAnalytics, DispatchMetrics } from './dispatches.js';
 export {
   DEFAULT_SCORE_BINS,
   DEFAULT_TREND_DAYS,
