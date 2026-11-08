@@ -35,6 +35,7 @@ model Tenant {
   exams             Exam[]
   examAttempts      ExamAttempt[]
   dispatches        Dispatch[]
+  dispatchGroups    DispatchGroup[]
 }
 
 model ApiKey {
@@ -211,8 +212,9 @@ model Lesson {
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   course  Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
 
-  attempts   Attempt[]
-  dispatches Dispatch[]
+  attempts       Attempt[]
+  dispatches     Dispatch[]
+  dispatchGroups DispatchGroup[]
 
   @@index([chapterId, position])
   @@index([courseId])
@@ -225,6 +227,7 @@ model Dispatch {
   id               String    @id @default(cuid())
   tenantId         String
   lessonId         String
+  groupId          String?
   /// Embedded in the downloaded package; launches must present it.
   key              String    @unique
   /// Hostnames (and their subdomains) the package may be launched from; empty for any.
@@ -238,8 +241,28 @@ model Dispatch {
   updatedAt        DateTime  @updatedAt
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  lesson   Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  lesson   Lesson         @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  group    DispatchGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   attempts Attempt[]
+
+  @@index([tenantId])
+  @@index([lessonId])
+  @@index([groupId])
+}
+
+/// The dispatches of one lesson to a fleet of external portals, governed and
+/// reported on together.
+model DispatchGroup {
+  id        String   @id @default(cuid())
+  tenantId  String
+  lessonId  String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lesson     Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  dispatches Dispatch[]
 
   @@index([tenantId])
   @@index([lessonId])

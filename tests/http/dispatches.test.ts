@@ -225,6 +225,73 @@ describe('dispatches', () => {
     ]);
   });
 
+  it('groups dispatches of a lesson and disables, re-keys and revokes them together', async () => {
+    const group = await create('/dispatch-groups', { lessonId: lesson12, name: ' Partner portals ' });
+    expect(group).toMatchObject({ lessonId: lesson12, name: 'Partner portals', dispatches: 0, active: 0 });
+    const acme = await create('/dispatches', { groupId: group.id });
+    const globex = await create('/dispatches', { groupId: group.id, lessonId: lesson12 });
+    const loose = await create('/dispatches', { lessonId: lesson12 });
+    expect(acme).toMatchObject({ lessonId: lesson12, groupId: group.id });
+    expect(loose.groupId).toBeNull();
+    expect((await send('GET', `/dispatches?groupId=${group.id}`)).json().data.map((d: any) => d.id)).toEqual(
+      expect.arrayContaining([acme.id, globex.id]),
+    );
+    expect((await send('GET', `/dispatches?groupId=${group.id}`)).json().data).toHaveLength(2);
+
+    expect((await send('PATCH', `/dispatch-groups/${group.id}`, { enabled: false })).json()).toMatchObject({
+      dispatches: 2,
+      active: 0,
+    });
+    expect((await launch(acme)).json()).toMatchObject({ code: 'dispatch_inactive', details: { status: 'disabled' } });
+    expect((await launch(loose)).statusCode).toBe(201);
+
+    const renamed = await send('PATCH', `/dispatch-groups/${group.id}`, { enabled: true, rotateKeys: true, name: 'Fleet' });
+    expect(renamed.json()).toMatchObject({ name: 'Fleet', active: 2 });
+    expect((await launch(acme)).statusCode).toBe(401);
+    const rekeyed = (await send('GET', `/dispatches/${acme.id}`)).json();
+    expect((await launch(rekeyed)).statusCode).toBe(201);
+
+    const revoked = await send('DELETE', `/dispatch-groups/${group.id}`);
+    expect(revoked.statusCode).toBe(200);
+    expect(revoked.json()).toMatchObject({ dispatches: 2, active: 0 });
+    expect((await launch(rekeyed)).json().details).toEqual({ dispatchId: acme.id, status: 'revoked' });
+    expect((await send('GET', `/dispatches/${loose.id}`)).json().status).toBe('active');
+    await send('DELETE', `/dispatch-groups/${group.id}`);
+    expect(events.filter((e) => e.type === 'dispatch.revoked').map((e) => e.data.dispatchId).sort()).toEqual(
+      [acme.id, globex.id].sort(),
+    );
+
+    // Revoked members are left alone; new dispatches can still join the group.
+    await send('PATCH', `/dispatch-groups/${group.id}`, { enabled: false, rotateKeys: true });
+    expect((await send('GET', `/dispatches/${acme.id}`)).json()).toMatchObject({ enabled: true, key: rekeyed.key });
+    await create('/dispatches', { groupId: group.id });
+    expect((await send('GET', `/dispatch-groups?lessonId=${lesson12}`)).json().data).toEqual([
+      expect.objectContaining({ id: group.id, dispatches: 3, active: 1 }),
+    ]);
+  });
+
+  it('validates dispatch groups', async () => {
+    for (const payload of [{ name: 'x' }, { lessonId: lesson12 }, { lessonId: lesson12, name: 'x'.repeat(201) }]) {
+      expect((await send('POST', '/dispatch-groups', payload)).statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await send('POST', '/dispatch-groups', { lessonId: 'missing', name: 'x' })).json().code).toBe('lesson_not_found');
+    const group = await create('/dispatch-groups', { lessonId: lesson12, name: 'Fleet' });
+
+    const wrongLesson = await send('POST', '/dispatches', { groupId: group.id, lessonId: lesson2004 });
+    expect(wrongLesson.statusCode).toBe(400);
+    expect(wrongLesson.json().message).toBe("lessonId must be the dispatch group's lesson");
+    expect((await send('POST', '/dispatches', { groupId: 7 })).statusCode).toBe(400);
+    expect((await send('POST', '/dispatches', { groupId: 'missing' })).json().code).toBe('dispatch_group_not_found');
+    expect((await send('GET', '/dispatch-groups/missing')).statusCode).toBe(404);
+    expect((await send('PATCH', `/dispatch-groups/${group.id}`, { rotateKeys: 'yes' })).statusCode).toBe(400);
+    expect((await send('PATCH', `/dispatch-groups/${group.id}`, { name: '' })).statusCode).toBe(400);
+
+    const dispatch = await create('/dispatches', { groupId: group.id });
+    expect((await send('DELETE', `/lessons/${lesson12}`)).statusCode).toBe(204);
+    expect((await send('GET', `/dispatch-groups/${group.id}`)).statusCode).toBe(404);
+    expect((await send('GET', `/dispatches/${dispatch.id}`)).statusCode).toBe(404);
+  });
+
   it('validates requests and drops dispatches with their lesson', async () => {
     const bad = [
       {},

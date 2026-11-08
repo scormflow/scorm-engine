@@ -15,9 +15,9 @@ export interface DispatchRouteDeps {
 type Body = Record<string, unknown> | undefined;
 
 /**
- * SCORM dispatch: admins create and govern dispatches of a lesson and download
- * them as packages for a third-party LMS; the package calls the public launch
- * route with its key.
+ * SCORM dispatch: admins create and govern dispatches of a lesson (one at a
+ * time or a whole group) and download them as packages for a third-party LMS;
+ * the package calls the public launch route with its key.
  */
 export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
   const dispatches = createDispatchService(deps);
@@ -39,7 +39,7 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       return dispatches.create(req.tenantId, req.body);
     });
 
-    app.get<{ Querystring: { lessonId?: string } }>('/dispatches', auth, async (req) =>
+    app.get<{ Querystring: { lessonId?: string; groupId?: string } }>('/dispatches', auth, async (req) =>
       dispatches.list(req.tenantId, req.query),
     );
 
@@ -61,6 +61,27 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       reply.type('application/zip');
       return body;
     });
+
+    app.post<{ Body: Body }>('/dispatch-groups', auth, async (req, reply) => {
+      reply.code(201);
+      return dispatches.createGroup(req.tenantId, req.body);
+    });
+
+    app.get<{ Querystring: { lessonId?: string } }>('/dispatch-groups', auth, async (req) =>
+      dispatches.listGroups(req.tenantId, req.query),
+    );
+
+    app.get<{ Params: { id: string } }>('/dispatch-groups/:id', auth, async (req) =>
+      dispatches.getGroup(req.tenantId, req.params.id),
+    );
+
+    app.patch<{ Params: { id: string }; Body: Body }>('/dispatch-groups/:id', auth, async (req) =>
+      dispatches.updateGroup(req.tenantId, req.params.id, req.body),
+    );
+
+    app.delete<{ Params: { id: string } }>('/dispatch-groups/:id', auth, async (req) =>
+      dispatches.revokeGroup(req.tenantId, req.params.id),
+    );
 
     // Called by the downloaded package from inside the external LMS; the
     // dispatch key is its only credential.

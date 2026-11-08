@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import type { Dispatch, PrismaClient } from '@prisma/client';
+import type { Dispatch, DispatchGroup, PrismaClient } from '@prisma/client';
 
 import { SPEC_VERSION, startOrResumeAttempt, type StartedAttempt } from '../tracking/index.js';
 import type { EventSink } from '../webhooks/events.js';
@@ -36,6 +36,7 @@ export type DispatchStatus = 'active' | 'disabled' | 'expired' | 'revoked';
 export interface DispatchView {
   id: string;
   lessonId: string;
+  groupId: string | null;
   key: string;
   status: DispatchStatus;
   enabled: boolean;
@@ -45,6 +46,17 @@ export interface DispatchView {
   registrations: number;
   expiresAt: string | null;
   revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DispatchGroupView {
+  id: string;
+  lessonId: string;
+  name: string;
+  /** Dispatches in the group, and how many of them can currently be launched. */
+  dispatches: number;
+  active: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,6 +71,7 @@ type Body = Record<string, unknown> | null | undefined;
 
 const MAX_DOMAINS = 50;
 const MAX_LEARNER_ID = 255;
+const MAX_NAME = 200;
 const HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 
 export function createDispatchService(deps: DispatchDeps) {
@@ -68,6 +81,32 @@ export function createDispatchService(deps: DispatchDeps) {
     const dispatch = await prisma.dispatch.findFirst({ where: { id, tenantId } });
     if (!dispatch) throw new DispatchError(404, 'dispatch_not_found', 'Dispatch not found');
     return dispatch;
+  }
+
+  async function findGroup(tenantId: string, id: string): Promise<DispatchGroup> {
+    const group = await prisma.dispatchGroup.findFirst({ where: { id, tenantId } });
+    if (!group) throw new DispatchError(404, 'dispatch_group_not_found', 'Dispatch group not found');
+    return group;
+  }
+
+  async function groupView(group: DispatchGroup): Promise<DispatchGroupView> {
+    const members = await prisma.dispatch.findMany({ where: { groupId: group.id } });
+    const now = new Date();
+    return {
+      id: group.id,
+      lessonId: group.lessonId,
+      name: group.name,
+      dispatches: members.length,
+      active: members.filter((d) => statusOf(d, now) === 'active').length,
+      createdAt: group.createdAt.toISOString(),
+      updatedAt: group.updatedAt.toISOString(),
+    };
+  }
+
+  async function revokeOne(dispatch: Dispatch): Promise<Dispatch> {
+    const revoked = await prisma.dispatch.update({ where: { id: dispatch.id }, data: { revokedAt: new Date() } });
+    deps.events?.emit(dispatch.tenantId, 'dispatch.revoked', { dispatchId: revoked.id, lessonId: revoked.lessonId });
+    return revoked;
   }
 
   async function registrations(dispatchId: string): Promise<number> {
@@ -81,25 +120,51 @@ export function createDispatchService(deps: DispatchDeps) {
 
   return {
     async create(tenantId: string, body: Body): Promise<DispatchView> {
+      if (body?.groupId !== undefined && typeof body.groupId !== 'string') {
+        throw new DispatchError(400, 'invalid_request', 'groupId must be a string');
+      }
       const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
-      if (!lessonId) throw new DispatchError(400, 'invalid_request', 'lessonId is required');
+      if (!lessonId && !body?.groupId) throw new DispatchError(400, 'invalid_request', 'lessonId is required');
       const allowedDomains = readAllowedDomains(body?.allowedDomains ?? []);
       const maxRegistrations = readMaxRegistrations(body?.maxRegistrations);
       const expiresAt = readExpiresAt(body?.expiresAt);
-      const lesson = await prisma.lesson.findFirst({ where: { id: lessonId, tenantId }, select: { id: true } });
+      // A dispatch in a group defaults to, and must be of, the group's lesson.
+      const group = body?.groupId ? await findGroup(tenantId, body.groupId) : null;
+      if (group && lessonId && lessonId !== group.lessonId) {
+        throw new DispatchError(400, 'invalid_request', "lessonId must be the dispatch group's lesson");
+      }
+      const lesson = await prisma.lesson.findFirst({
+        where: { id: lessonId || group!.lessonId, tenantId },
+        select: { id: true },
+      });
       if (!lesson) throw new DispatchError(404, 'lesson_not_found', 'Lesson not found');
 
       const created = await prisma.dispatch.create({
-        data: { tenantId, lessonId: lesson.id, key: newKey(), allowedDomains, maxRegistrations, expiresAt },
+        data: {
+          tenantId,
+          lessonId: lesson.id,
+          groupId: group?.id ?? null,
+          key: newKey(),
+          allowedDomains,
+          maxRegistrations,
+          expiresAt,
+        },
       });
       const result = toView(created, 0);
       deps.events?.emit(tenantId, 'dispatch.created', { dispatchId: result.id, lessonId: result.lessonId });
       return result;
     },
 
-    async list(tenantId: string, query: { lessonId?: string | undefined }): Promise<{ data: DispatchView[] }> {
+    async list(
+      tenantId: string,
+      query: { lessonId?: string | undefined; groupId?: string | undefined },
+    ): Promise<{ data: DispatchView[] }> {
       const dispatches = await prisma.dispatch.findMany({
-        where: { tenantId, ...(query.lessonId ? { lessonId: query.lessonId } : {}) },
+        where: {
+          tenantId,
+          ...(query.lessonId ? { lessonId: query.lessonId } : {}),
+          ...(query.groupId ? { groupId: query.groupId } : {}),
+        },
         orderBy: { createdAt: 'desc' },
       });
       return { data: await Promise.all(dispatches.map(view)) };
@@ -113,30 +178,68 @@ export function createDispatchService(deps: DispatchDeps) {
       const dispatch = await find(tenantId, id);
       if (dispatch.revokedAt) throw new DispatchError(409, 'dispatch_revoked', 'A revoked dispatch cannot be changed');
       const data: Partial<Pick<Dispatch, 'enabled' | 'allowedDomains' | 'maxRegistrations' | 'expiresAt' | 'key'>> = {};
-      if (body?.enabled !== undefined) {
-        if (typeof body.enabled !== 'boolean') throw new DispatchError(400, 'invalid_request', 'enabled must be a boolean');
-        data.enabled = body.enabled;
-      }
+      const enabled = readBoolean(body?.enabled, 'enabled');
+      if (enabled !== undefined) data.enabled = enabled;
       if (body?.allowedDomains !== undefined) data.allowedDomains = readAllowedDomains(body.allowedDomains);
       if (body?.maxRegistrations !== undefined) data.maxRegistrations = readMaxRegistrations(body.maxRegistrations);
       if (body?.expiresAt !== undefined) data.expiresAt = readExpiresAt(body.expiresAt);
-      if (body?.rotateKey !== undefined) {
-        if (typeof body.rotateKey !== 'boolean') {
-          throw new DispatchError(400, 'invalid_request', 'rotateKey must be a boolean');
-        }
-        if (body.rotateKey) data.key = newKey();
-      }
+      if (readBoolean(body?.rotateKey, 'rotateKey')) data.key = newKey();
       return view(await prisma.dispatch.update({ where: { id: dispatch.id }, data }));
     },
 
     async revoke(tenantId: string, id: string): Promise<DispatchView> {
       const dispatch = await find(tenantId, id);
-      if (dispatch.revokedAt) return view(dispatch);
-      const revoked = await view(
-        await prisma.dispatch.update({ where: { id: dispatch.id }, data: { revokedAt: new Date() } }),
+      return view(dispatch.revokedAt ? dispatch : await revokeOne(dispatch));
+    },
+
+    async createGroup(tenantId: string, body: Body): Promise<DispatchGroupView> {
+      const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
+      if (!lessonId) throw new DispatchError(400, 'invalid_request', 'lessonId is required');
+      const name = readName(body?.name);
+      const lesson = await prisma.lesson.findFirst({ where: { id: lessonId, tenantId }, select: { id: true } });
+      if (!lesson) throw new DispatchError(404, 'lesson_not_found', 'Lesson not found');
+      return groupView(await prisma.dispatchGroup.create({ data: { tenantId, lessonId: lesson.id, name } }));
+    },
+
+    async listGroups(tenantId: string, query: { lessonId?: string | undefined }): Promise<{ data: DispatchGroupView[] }> {
+      const groups = await prisma.dispatchGroup.findMany({
+        where: { tenantId, ...(query.lessonId ? { lessonId: query.lessonId } : {}) },
+        orderBy: { createdAt: 'desc' },
+      });
+      return { data: await Promise.all(groups.map(groupView)) };
+    },
+
+    async getGroup(tenantId: string, id: string): Promise<DispatchGroupView> {
+      return groupView(await findGroup(tenantId, id));
+    },
+
+    /** Rename the group, and enable, disable or re-key every dispatch in it that isn't revoked. */
+    async updateGroup(tenantId: string, id: string, body: Body): Promise<DispatchGroupView> {
+      const group = await findGroup(tenantId, id);
+      const name = body?.name === undefined ? undefined : readName(body.name);
+      const enabled = readBoolean(body?.enabled, 'enabled');
+      const rotateKeys = readBoolean(body?.rotateKeys, 'rotateKeys');
+
+      if (enabled !== undefined || rotateKeys) {
+        const members = await prisma.dispatch.findMany({ where: { groupId: group.id, revokedAt: null } });
+        for (const dispatch of members) {
+          await prisma.dispatch.update({
+            where: { id: dispatch.id },
+            data: { ...(enabled !== undefined ? { enabled } : {}), ...(rotateKeys ? { key: newKey() } : {}) },
+          });
+        }
+      }
+      return groupView(
+        name === undefined ? group : await prisma.dispatchGroup.update({ where: { id: group.id }, data: { name } }),
       );
-      deps.events?.emit(tenantId, 'dispatch.revoked', { dispatchId: revoked.id, lessonId: revoked.lessonId });
-      return revoked;
+    },
+
+    /** Revoke every dispatch in the group. The group stays, and new dispatches can still be added to it. */
+    async revokeGroup(tenantId: string, id: string): Promise<DispatchGroupView> {
+      const group = await findGroup(tenantId, id);
+      const members = await prisma.dispatch.findMany({ where: { groupId: group.id, revokedAt: null } });
+      for (const dispatch of members) await revokeOne(dispatch);
+      return groupView(group);
     },
 
     /** The package to upload to the external LMS, pointing launches at `apiBase`. */
@@ -280,6 +383,19 @@ function readAllowedDomains(value: unknown): string[] {
   return [...new Set(domains)];
 }
 
+function readBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || typeof value === 'boolean') return value;
+  throw new DispatchError(400, 'invalid_request', `${field} must be a boolean`);
+}
+
+function readName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > MAX_NAME) {
+    throw new DispatchError(400, 'invalid_request', `name must be 1–${MAX_NAME} characters`);
+  }
+  return name;
+}
+
 function readMaxRegistrations(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
@@ -301,6 +417,7 @@ function toView(dispatch: Dispatch, registrations: number): DispatchView {
   return {
     id: dispatch.id,
     lessonId: dispatch.lessonId,
+    groupId: dispatch.groupId,
     key: dispatch.key,
     status: statusOf(dispatch, new Date()),
     enabled: dispatch.enabled,

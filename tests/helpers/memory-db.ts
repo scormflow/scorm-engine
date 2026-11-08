@@ -32,6 +32,7 @@ export interface MemoryDb {
     exams: Row[];
     examAttempts: Row[];
     dispatches: Row[];
+    dispatchGroups: Row[];
   };
 }
 
@@ -63,6 +64,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     exams: [],
     examAttempts: [],
     dispatches: [],
+    dispatchGroups: [],
   };
 
   // Relations each model can expand through select/include.
@@ -233,6 +235,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
 
   // Attempt.lesson is onDelete: SetNull; Dispatch.lesson cascades, and Attempt.dispatch is SetNull.
   function detachLessons(lessonIds: string[]) {
+    keep(tables.dispatchGroups, (g) => lessonIds.includes(g.lessonId));
     const dispatchIds = tables.dispatches.filter((d) => lessonIds.includes(d.lessonId)).map((d) => d.id);
     keep(tables.dispatches, (d) => dispatchIds.includes(d.id));
     for (const attempt of tables.attempts) {
@@ -376,8 +379,14 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     })),
     dispatch: table('dispatch', tables.dispatches, () => ({
       id: randomUUID(),
+      groupId: null,
       enabled: true,
       revokedAt: null,
+      createdAt: now(),
+      updatedAt: now(),
+    })),
+    dispatchGroup: table('dispatchGroup', tables.dispatchGroups, () => ({
+      id: randomUUID(),
       createdAt: now(),
       updatedAt: now(),
     })),
