@@ -95,8 +95,8 @@ DELETE /api/v1/exams/:id                      Delete an exam and its attempts
 POST   /api/v1/exams/:id/attempts             Submit answers → graded attempt
 GET    /api/v1/exams/:id/attempts             Graded attempts, newest first (?learnerId)
 
-POST   /api/v1/dispatches                     Dispatch a lesson to an external LMS (domains, limits, expiry)
-GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId, ?groupId)
+POST   /api/v1/dispatches                     Dispatch a lesson or topic to an external LMS (domains, limits, expiry)
+GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId, ?topicId, ?groupId)
 GET    /api/v1/dispatches/:id                 A dispatch with its registration count
 PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, rotate the key
 DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
@@ -377,6 +377,11 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
 - Dispatched attempts carry `dispatchId` and `portal` (the launching hostname).
   Learners are scoped to the dispatch, and the dispatch is their access grant:
   `paid` lessons launch without an entitlement.
+- Dispatch a whole topic with `topicId` instead: the package has an item per
+  chapter and one SCO per lesson, each launching with its `lessonId`. All its
+  lessons must share a SCORM version (`409 mixed_scorm_versions`), and a
+  learner's `avgCompletionPct` is averaged over the topic's courses. Topic
+  dispatches can't join a group.
 - `PATCH` with `enabled: false`, an `expiresAt` in the past or `DELETE` stops new
   launches and the runtime calls of attempts in progress (`403
   dispatch_inactive`). `rotateKey: true` invalidates every package downloaded
@@ -813,7 +818,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Exams delivered as their own SCORM package
 - [x] SCORM dispatch of a lesson to external LMSs (thin package, keyed launches, revoke / rotate / limits)
 - [x] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
-- [ ] Dispatch of a chapter or topic (SCORM collection)
+- [x] Dispatch of a topic (one SCO per lesson)
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
