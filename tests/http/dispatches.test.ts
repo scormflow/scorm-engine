@@ -231,6 +231,15 @@ describe('dispatches', () => {
       users: 1,
       avgCompletionPct: 50,
     });
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${adaTools.attemptId}/commit`,
+      headers: { authorization: `Bearer ${adaTools.token}` },
+      payload: { values: { 'cmi.core.lesson_status': 'passed' } },
+    });
+    expect(events.filter((e) => e.type === 'certificate.issued' && e.data.topicId).map((e) => e.data)).toEqual([
+      expect.objectContaining({ topicId: topic.id, dispatchId: dispatch.id, portal: 'acme.lms.example' }),
+    ]);
 
     expect((await send('DELETE', `/topics/${topic.id}`)).statusCode).toBe(204);
     expect((await send('GET', `/dispatches/${dispatch.id}`)).statusCode).toBe(404);
@@ -426,6 +435,9 @@ describe('dispatches', () => {
         portal: 'acme.lms.example',
         successStatus: 'PASSED',
       },
+    ]);
+    expect(events.filter((e) => e.type === 'certificate.issued').map((e) => e.data)).toEqual([
+      expect.objectContaining({ attemptId: ada.attemptId, dispatchId: acme.id, portal: 'acme.lms.example' }),
     ]);
   });
 

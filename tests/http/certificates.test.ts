@@ -78,6 +78,8 @@ describe('certificates', () => {
       learnerName: 'Grace Hopper',
       courseTitle: 'Fire Safety',
       scorePercent: 80,
+      dispatchId: null,
+      portal: null,
     });
   });
 

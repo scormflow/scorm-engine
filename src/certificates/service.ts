@@ -254,6 +254,14 @@ export class CertificateIssuer {
         issuedAt: new Date(),
       },
       findExisting,
+      // Dispatched learners are scoped to their dispatch, so their latest
+      // dispatched launch tells which portal the topic was completed on.
+      () =>
+        this.prisma.attempt.findFirst({
+          where: { tenantId, learnerId: learner.id, dispatchId: { not: null } },
+          orderBy: { startedAt: 'desc' },
+          select: { dispatchId: true, portal: true },
+        }),
     );
   }
 
@@ -461,6 +469,8 @@ export class CertificateIssuer {
         scoreScaled: true,
         lastCommitAt: true,
         finishedAt: true,
+        dispatchId: true,
+        portal: true,
         course: { select: { title: true } },
         learner: { select: { externalId: true, name: true } },
       },
@@ -472,6 +482,7 @@ export class CertificateIssuer {
       tenantId,
       { tenantId, topicId: null, ...attemptCertificateFields(attempt, new Date()) },
       () => this.prisma.certificate.findUnique({ where: { attemptId: attempt.id }, include: LEARNER_SELECT }),
+      async () => ({ dispatchId: attempt.dispatchId, portal: attempt.portal }),
     );
   }
 
@@ -479,6 +490,7 @@ export class CertificateIssuer {
     tenantId: string,
     data: Omit<CertificateRow, 'id' | 'serial' | 'revokedAt' | 'revokedReason'>,
     findExisting: () => Promise<CertificateWithLearner | null>,
+    findDispatch: () => Promise<{ dispatchId: string | null; portal: string | null } | null>,
   ): Promise<IssueResult> {
     const existing = await findExisting();
     if (existing) return { certificate: serializeCertificate(existing), created: false };
@@ -492,7 +504,12 @@ export class CertificateIssuer {
           include: LEARNER_SELECT,
         });
         const view = serializeCertificate(row);
-        this.events?.emit(tenantId, 'certificate.issued', eventData(view));
+        const dispatch = await findDispatch();
+        this.events?.emit(tenantId, 'certificate.issued', {
+          ...eventData(view),
+          dispatchId: dispatch?.dispatchId ?? null,
+          portal: dispatch?.portal ?? null,
+        });
         return { certificate: view, created: true };
       } catch (err) {
         if (!isUniqueViolation(err) || tries >= 3) throw err;
