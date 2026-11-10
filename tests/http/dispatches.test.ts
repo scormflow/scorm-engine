@@ -23,6 +23,7 @@ describe('dispatches', () => {
   let app: FastifyInstance;
   let db: MemoryDb;
   let events: Array<{ type: string; data: Record<string, any> }>;
+  let topicId: string;
   let lesson12: string;
   let lesson2004: string;
 
@@ -38,6 +39,7 @@ describe('dispatches', () => {
     await app.ready();
     for (const [id, scormVersion] of [
       ['course_12', 'SCORM_12'],
+      ['course_12b', 'SCORM_12'],
       ['course_2004', 'SCORM_2004_4'],
     ]) {
       db.tables.courses.push({
@@ -52,6 +54,7 @@ describe('dispatches', () => {
     }
 
     const topic = await create('/topics', { title: 'Safety' });
+    topicId = topic.id;
     const chapter = await create(`/topics/${topic.id}/chapters`, { title: 'Basics' });
     lesson12 = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_12', title: 'Fire & Exits' })).id;
     lesson2004 = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_2004', accessTier: 'paid' })).id;
@@ -70,12 +73,17 @@ describe('dispatches', () => {
     return res.json();
   }
 
-  const launch = (dispatch: { id: string; key: string }, learnerId = 'u-1', headers: Record<string, string> = PORTAL) =>
+  const launch = (
+    dispatch: { id: string; key: string },
+    learnerId = 'u-1',
+    headers: Record<string, string> = PORTAL,
+    lessonId?: string,
+  ) =>
     app.inject({
       method: 'POST',
       url: `/api/v1/dispatches/${dispatch.id}/launch`,
       headers,
-      payload: { key: dispatch.key, learnerId, learnerName: 'Ada' },
+      payload: { key: dispatch.key, learnerId, learnerName: 'Ada', lessonId },
     });
 
   const commit = (attemptId: string, token: string) =>
@@ -145,16 +153,106 @@ describe('dispatches', () => {
     expect(unmirrored.body).not.toContain('"mirror"');
 
     expect(events.filter((e) => e.type.startsWith('dispatch.')).map((e) => [e.type, e.data])).toEqual([
-      ['dispatch.created', { dispatchId: dispatch.id, lessonId: lesson2004 }],
+      ['dispatch.created', { dispatchId: dispatch.id, lessonId: lesson2004, topicId: null }],
       [
         'dispatch.launched',
-        { dispatchId: dispatch.id, lessonId: lesson2004, attemptId, learnerId: 'u-1', portal: 'acme.lms.example', resumed: false },
+        {
+          dispatchId: dispatch.id,
+          lessonId: lesson2004,
+          topicId: null,
+          attemptId,
+          learnerId: 'u-1',
+          portal: 'acme.lms.example',
+          resumed: false,
+        },
       ],
       [
         'dispatch.launched',
-        { dispatchId: dispatch.id, lessonId: lesson2004, attemptId, learnerId: 'u-1', portal: 'acme.lms.example', resumed: true },
+        {
+          dispatchId: dispatch.id,
+          lessonId: lesson2004,
+          topicId: null,
+          attemptId,
+          learnerId: 'u-1',
+          portal: 'acme.lms.example',
+          resumed: true,
+        },
       ],
     ]);
+  });
+
+  it('dispatches a whole topic as one SCO per lesson and tracks each lesson it launches', async () => {
+    const topic = await create('/topics', { title: 'Onboarding' });
+    const first = await create(`/topics/${topic.id}/chapters`, { title: 'Week 1' });
+    await create(`/topics/${topic.id}/chapters`, { title: 'Later' });
+    const second = await create(`/topics/${topic.id}/chapters`, { title: 'Week 2' });
+    const intro = (await create(`/chapters/${first.id}/lessons`, { courseId: 'course_12', title: 'Intro' })).id;
+    const tools = (await create(`/chapters/${second.id}/lessons`, { courseId: 'course_12b', title: 'Tools', accessTier: 'paid' })).id;
+
+    const dispatch = await create('/dispatches', { topicId: topic.id });
+    expect(dispatch).toMatchObject({ lessonId: null, topicId: topic.id, groupId: null, status: 'active' });
+    expect((await send('GET', `/dispatches?topicId=${topic.id}`)).json().data.map((d: any) => d.id)).toEqual([dispatch.id]);
+
+    const download = await send('GET', `/dispatches/${dispatch.id}/download`);
+    expect(download.statusCode).toBe(200);
+    expect(await validateScormPackage(download.rawPayload)).toMatchObject({ valid: true, version: 'SCORM_1_2', errors: [] });
+    const manifest = new AdmZip(download.rawPayload).readAsText('imsmanifest.xml');
+    expect(manifest).toContain('<title>Week 1</title>');
+    expect(manifest).toContain(`identifierref="res" parameters="?lesson=${intro}"`);
+    expect(manifest).toContain(`identifierref="res" parameters="?lesson=${tools}"`);
+    expect(manifest).not.toContain('<title>Later</title>');
+
+    expect((await launch(dispatch)).json()).toMatchObject({ code: 'invalid_request' });
+    expect((await launch(dispatch, 'u-1', PORTAL, lesson12)).json().code).toBe('lesson_not_found');
+    const ada = await launch(dispatch, 'u-1', PORTAL, intro);
+    expect(ada.statusCode).toBe(201);
+    // Paid lessons need no entitlement here either.
+    const adaTools = (await launch(dispatch, 'u-1', PORTAL, tools)).json();
+    expect(adaTools.attemptId).not.toBe(ada.json().attemptId);
+    expect(db.tables.attempts.map((a) => [a.courseId, a.dispatchId, a.lessonId])).toEqual([
+      ['course_12', dispatch.id, null],
+      ['course_12b', dispatch.id, null],
+    ]);
+    expect(events.filter((e) => e.type === 'dispatch.launched').map((e) => [e.data.lessonId, e.data.topicId])).toEqual([
+      [intro, topic.id],
+      [tools, topic.id],
+    ]);
+    expect((await send('GET', `/dispatches/${dispatch.id}`)).json().registrations).toBe(1);
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${ada.json().attemptId}/commit`,
+      headers: { authorization: `Bearer ${ada.json().token}` },
+      payload: { values: { 'cmi.core.lesson_status': 'completed' } },
+    });
+    expect((await send('GET', `/analytics/dispatches/${dispatch.id}`)).json()).toMatchObject({
+      lessonId: null,
+      topicId: topic.id,
+      users: 1,
+      avgCompletionPct: 50,
+    });
+
+    expect((await send('DELETE', `/topics/${topic.id}`)).statusCode).toBe(204);
+    expect((await send('GET', `/dispatches/${dispatch.id}`)).statusCode).toBe(404);
+    expect(db.tables.attempts.every((a) => a.dispatchId === null)).toBe(true);
+  });
+
+  it('refuses topic dispatches that cannot become one package', async () => {
+    for (const payload of [
+      { topicId, lessonId: lesson12 },
+      { topicId, groupId: 'g' },
+    ]) {
+      expect((await send('POST', '/dispatches', payload)).statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await send('POST', '/dispatches', { topicId: 'missing' })).json().code).toBe('topic_not_found');
+
+    const mixed = await create('/dispatches', { topicId });
+    const res = await send('GET', `/dispatches/${mixed.id}/download`);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'mixed_scorm_versions', details: { versions: ['SCORM_1_2', 'SCORM_2004_4'] } });
+
+    const empty = await create('/dispatches', { topicId: (await create('/topics', { title: 'Empty' })).id });
+    expect((await send('GET', `/dispatches/${empty.id}/download`)).json().code).toBe('topic_empty');
   });
 
   it('stops launches and runtime calls while disabled, and for good once revoked', async () => {
@@ -296,6 +394,7 @@ describe('dispatches', () => {
     expect(perPortal.json()).toEqual({
       dispatchId: acme.id,
       lessonId: lesson2004,
+      topicId: null,
       groupId: group.id,
       portal: 'acme.lms.example',
       users: 2,

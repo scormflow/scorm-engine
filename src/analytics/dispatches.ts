@@ -11,14 +11,19 @@ export interface DispatchMetrics {
   portal: string | null;
   /** Distinct learners who launched through the dispatch. */
   users: number;
-  /** Mean of each learner's best completion: 100 once completed, else progress_measure. */
+  /**
+   * Mean of each learner's best completion: 100 once completed, else
+   * progress_measure. In a topic dispatch a learner's completion is averaged
+   * over the topic's courses.
+   */
   avgCompletionPct: number;
   /** Learners holding a certificate that isn't revoked. */
   certificatesIssued: number;
 }
 
 export interface DispatchAnalytics extends DispatchMetrics {
-  lessonId: string;
+  lessonId: string | null;
+  topicId: string | null;
   groupId: string | null;
 }
 
@@ -42,11 +47,20 @@ export async function getDispatchAnalytics(
 ): Promise<DispatchAnalytics | null> {
   const dispatch = await prisma.dispatch.findFirst({
     where: { id: dispatchId, tenantId },
-    select: { id: true, lessonId: true, groupId: true },
+    select: {
+      id: true,
+      lessonId: true,
+      groupId: true,
+      topicId: true,
+      topic: { select: { chapters: { select: { lessons: { select: { courseId: true } } } } } },
+    },
   });
   if (!dispatch) return null;
-  const [tally] = await tallyDispatches(tenantId, [dispatch.id], prisma);
-  return { ...tally!.metrics, lessonId: dispatch.lessonId, groupId: dispatch.groupId };
+  const courses = dispatch.topic
+    ? new Set(dispatch.topic.chapters.flatMap((c) => c.lessons.map((l) => l.courseId))).size
+    : 1;
+  const [tally] = await tallyDispatches(tenantId, [{ id: dispatch.id, courses }], prisma);
+  return { ...tally!.metrics, lessonId: dispatch.lessonId, topicId: dispatch.topicId, groupId: dispatch.groupId };
 }
 
 export async function getDispatchGroupAnalytics(
@@ -60,7 +74,7 @@ export async function getDispatchGroupAnalytics(
   });
   if (!group) return null;
   const dispatches = await prisma.dispatch.findMany({ where: { groupId: group.id }, select: { id: true } });
-  const tallies = await tallyDispatches(tenantId, dispatches.map((d) => d.id), prisma);
+  const tallies = await tallyDispatches(tenantId, dispatches.map((d) => ({ id: d.id, courses: 1 })), prisma);
 
   const users = tallies.reduce((n, t) => n + t.metrics.users, 0);
   const completionSum = tallies.reduce((n, t) => n + t.completionSum, 0);
@@ -79,11 +93,24 @@ export async function getDispatchGroupAnalytics(
   };
 }
 
-async function tallyDispatches(tenantId: string, dispatchIds: string[], prisma: PrismaClient): Promise<Tally[]> {
+/** `courses` is how many courses a learner of the dispatch can complete: 1, or a topic's. */
+async function tallyDispatches(
+  tenantId: string,
+  dispatches: Array<{ id: string; courses: number }>,
+  prisma: PrismaClient,
+): Promise<Tally[]> {
+  const dispatchIds = dispatches.map((d) => d.id);
   const attempts = await prisma.attempt.findMany({
     where: { tenantId, dispatchId: { in: dispatchIds } },
     orderBy: { startedAt: 'asc' },
-    select: { dispatchId: true, learnerId: true, portal: true, completionStatus: true, progressMeasure: true },
+    select: {
+      dispatchId: true,
+      learnerId: true,
+      courseId: true,
+      portal: true,
+      completionStatus: true,
+      progressMeasure: true,
+    },
   });
   // Dispatched learners are scoped to their dispatch, so any certificate they
   // hold was earned through it.
@@ -99,13 +126,20 @@ async function tallyDispatches(tenantId: string, dispatchIds: string[], prisma: 
   const byDispatch = new Map<string, typeof attempts>(dispatchIds.map((id) => [id, []]));
   for (const attempt of attempts) byDispatch.get(attempt.dispatchId!)!.push(attempt);
 
-  return dispatchIds.map((dispatchId) => {
-    const completion = new Map<string, number>();
+  return dispatches.map(({ id: dispatchId, courses }) => {
+    const best = new Map<string, number>();
     const launches = new Map<string, number>();
     for (const a of byDispatch.get(dispatchId)!) {
       const pctDone = a.completionStatus === 'COMPLETED' ? 100 : Math.min(a.progressMeasure ?? 0, 1) * 100;
-      completion.set(a.learnerId, Math.max(completion.get(a.learnerId) ?? 0, pctDone));
+      const key = `${a.learnerId}\n${a.courseId}`;
+      best.set(key, Math.max(best.get(key) ?? 0, pctDone));
       if (a.portal) launches.set(a.portal, (launches.get(a.portal) ?? 0) + 1);
+    }
+    const completion = new Map<string, number>();
+    for (const [key, pctDone] of best) {
+      const learnerId = key.slice(0, key.indexOf('\n'));
+      // Capped: a course dropped from the topic still has its attempts.
+      completion.set(learnerId, Math.min(100, (completion.get(learnerId) ?? 0) + pctDone / Math.max(courses, 1)));
     }
     const completionSum = [...completion.values()].reduce((n, v) => n + v, 0);
     let portal: string | null = null;

@@ -1,7 +1,8 @@
 /**
  * The thin SCORM package a dispatch downloads as.
  *
- * It holds a one-SCO manifest and a loader page, never the course content.
+ * It holds a manifest and a loader page, never the course content: a lesson
+ * dispatch is one SCO, a topic dispatch one SCO per lesson, grouped by chapter.
  * Launched inside a third-party LMS, the loader reads the learner from that
  * LMS's SCORM API, starts an attempt through `POST /dispatches/:id/launch`
  * and frames the engine's `/play` page. The player mirrors every commit back
@@ -17,6 +18,13 @@ export interface WrapperOptions {
   title: string;
   /** Runtime spec version of the lesson's course, e.g. `SCORM_1_2`. */
   version: string;
+  /** Set for a topic dispatch, whose SCOs launch the loader with `?lesson=<id>`. */
+  chapters?: WrapperChapter[] | undefined;
+}
+
+export interface WrapperChapter {
+  title: string;
+  lessons: Array<{ id: string; title: string }>;
 }
 
 export function buildWrapperPackage(opts: WrapperOptions): Buffer {
@@ -29,12 +37,28 @@ export function buildWrapperPackage(opts: WrapperOptions): Buffer {
 function renderManifest(opts: WrapperOptions): string {
   const title = escapeXml(opts.title);
   const id = `scormflow-dispatch-${escapeXml(opts.dispatchId)}`;
+  const items = opts.chapters
+    ? opts.chapters
+        .map(
+          (chapter, c) => `      <item identifier="chapter-${c + 1}">
+        <title>${escapeXml(chapter.title)}</title>
+${chapter.lessons
+  .map(
+    (lesson, l) => `        <item identifier="lesson-${c + 1}-${l + 1}" identifierref="res" parameters="?lesson=${encodeURIComponent(lesson.id)}">
+          <title>${escapeXml(lesson.title)}</title>
+        </item>`,
+  )
+  .join('\n')}
+      </item>`,
+        )
+        .join('\n')
+    : `      <item identifier="item" identifierref="res">
+        <title>${title}</title>
+      </item>`;
   const organizations = `  <organizations default="org">
     <organization identifier="org">
       <title>${title}</title>
-      <item identifier="item" identifierref="res">
-        <title>${title}</title>
-      </item>
+${items}
     </organization>
   </organizations>`;
 
@@ -132,11 +156,17 @@ function renderLoader(opts: WrapperOptions): string {
 
   var learnerId = lms[call.get](is2004 ? "cmi.learner_id" : "cmi.core.student_id");
   var learnerName = lms[call.get](is2004 ? "cmi.learner_name" : "cmi.core.student_name");
+  var lessonId = new URLSearchParams(window.location.search).get("lesson");
 
   fetch(cfg.apiBase + "/dispatches/" + encodeURIComponent(cfg.dispatchId) + "/launch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: cfg.key, learnerId: learnerId, learnerName: learnerName || undefined })
+    body: JSON.stringify({
+      key: cfg.key,
+      learnerId: learnerId,
+      learnerName: learnerName || undefined,
+      lessonId: lessonId || undefined
+    })
   }).then(function (res) {
     return res.json().then(function (body) {
       if (!res.ok) throw new Error(body.message || "Launch failed");

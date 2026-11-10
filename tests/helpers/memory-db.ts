@@ -85,6 +85,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     certificate: {
       learner: (c) => tables.learners.find((l) => l.id === c.learnerId) ?? null,
     },
+    dispatch: {
+      topic: (d) => tables.topics.find((t) => t.id === d.topicId) ?? null,
+    },
     topic: {
       chapters: (t) => tables.chapters.filter((c) => c.topicId === t.id),
       exams: (t) => tables.exams.filter((e) => e.topicId === t.id),
@@ -224,6 +227,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     for (const exam of tables.exams.filter((e) => e.topicId === topicId)) cascadeExam(exam.id);
     keep(tables.exams, (e) => e.topicId === topicId);
     keep(tables.certificates, (c) => c.topicId === topicId);
+    const dispatchIds = tables.dispatches.filter((d) => d.topicId === topicId).map((d) => d.id);
+    keep(tables.dispatches, (d) => dispatchIds.includes(d.id));
+    for (const attempt of tables.attempts) if (dispatchIds.includes(attempt.dispatchId)) attempt.dispatchId = null;
   }
 
   function cascadeChapter(chapterId: string) {

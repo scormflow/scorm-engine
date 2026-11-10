@@ -8,7 +8,7 @@ import { buildWrapperPackage } from '../../src/dispatch/package.js';
  * the parent window, a recording fetch and a stand-in iframe.
  */
 
-function boot(opts: { version: string; lms?: boolean; launch?: { status: number; body: object } }) {
+function boot(opts: { version: string; lms?: boolean; launch?: { status: number; body: object }; search?: string }) {
   const html = new AdmZip(
     buildWrapperPackage({
       dispatchId: 'd_1',
@@ -39,7 +39,11 @@ function boot(opts: { version: string; lms?: boolean; launch?: { status: number;
   const parent: any = opts.lms === false ? {} : { [opts.version === 'SCORM_1_2' ? 'API' : 'API_1484_11']: api };
   parent.parent = parent;
   const listeners: Record<string, (e: any) => void> = {};
-  const window: any = { parent, addEventListener: (type: string, fn: (e: any) => void) => (listeners[type] = fn) };
+  const window: any = {
+    parent,
+    location: { search: opts.search ?? '' },
+    addEventListener: (type: string, fn: (e: any) => void) => (listeners[type] = fn),
+  };
   const status: any = { textContent: 'Loading…', parentNode: { removeChild: vi.fn() } };
   const frame: any = { contentWindow: {} };
   const document = {
@@ -99,6 +103,16 @@ describe('dispatch package loader', () => {
       ['Commit', ''],
       ['Terminate', ''],
     ]);
+  });
+
+  it('launches the lesson a topic dispatch SCO names in its parameters', async () => {
+    const { fetch } = boot({ version: 'SCORM_1_2', search: '?lesson=les_2' });
+    await settle();
+    expect(fetch).toHaveBeenCalledWith('https://engine.test/api/v1/dispatches/d_1/launch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'dk_secret', learnerId: 'u-1', learnerName: 'Lovelace, Ada', lessonId: 'les_2' }),
+    });
   });
 
   it('explains what went wrong without an LMS or when the engine refuses the launch', async () => {

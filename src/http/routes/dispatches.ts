@@ -16,7 +16,8 @@ type Body = Record<string, unknown> | undefined;
 
 /**
  * SCORM dispatch: admins create and govern dispatches of a lesson (one at a
- * time or a whole group) and download them as packages for a third-party LMS;
+ * time or a whole group) or of a topic, and download them as packages for a
+ * third-party LMS;
  * the package calls the public launch route with its key.
  */
 export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
@@ -39,7 +40,7 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       return dispatches.create(req.tenantId, req.body);
     });
 
-    app.get<{ Querystring: { lessonId?: string; groupId?: string } }>('/dispatches', auth, async (req) =>
+    app.get<{ Querystring: { lessonId?: string; topicId?: string; groupId?: string } }>('/dispatches', auth, async (req) =>
       dispatches.list(req.tenantId, req.query),
     );
 
