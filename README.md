@@ -568,7 +568,8 @@ the process. Docker users without code turn built-ins on with `PLUGINS=analytics
 The first time an attempt is completed and not failed (SCORM 1.2 `passed` /
 `completed`; SCORM 2004 `completion_status=completed` with any `success_status`
 but `failed`), the engine issues a certificate for it and emits
-`certificate.issued`. Each attempt gets at most one. The learner's name, the
+`certificate.issued` (with `dispatchId` and `portal` when the learner came in
+through a dispatch, else null). Each attempt gets at most one. The learner's name, the
 course title and the score (scaled × 100, else raw within min/max) are
 snapshotted at issue time, and the PDF — one landscape A4 page in the
 standard Helvetica fonts, with no PDF library involved — is rendered on demand

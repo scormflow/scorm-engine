@@ -126,7 +126,8 @@ tags:
     description: |
       PDF completion certificates. When `CERTIFICATES_ENABLED` (the default),
       an attempt gets exactly one certificate the first time it is completed
-      and not failed, announced as `certificate.issued`. Learner name, course
+      and not failed, announced as `certificate.issued` (carrying `dispatchId`
+      and `portal` for dispatched learners, else null). Learner name, course
       title and score are snapshotted at issue time; the PDF is rendered on
       demand. Each certificate carries a public serial (`XXXX-XXXX-XXXX`) that
       anyone can check at `GET /certificates/verify/{serial}`. A learner who
