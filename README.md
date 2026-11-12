@@ -102,8 +102,8 @@ PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, r
 DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
 GET    /api/v1/dispatches/:id/download        The SCORM package to upload to that LMS
 POST   /api/v1/dispatches/:id/launch          Called by the package (dispatch key, no API key)
-POST   /api/v1/dispatch-groups                Group a lesson's dispatches to many portals
-GET    /api/v1/dispatch-groups                Groups, newest first (?lessonId)
+POST   /api/v1/dispatch-groups                Group a lesson's or topic's dispatches to many portals
+GET    /api/v1/dispatch-groups                Groups, newest first (?lessonId, ?topicId)
 GET    /api/v1/dispatch-groups/:id            A group with its dispatch counts
 PATCH  /api/v1/dispatch-groups/:id            Rename; enable / disable / re-key every dispatch in it
 DELETE /api/v1/dispatch-groups/:id            Revoke every dispatch in the group
@@ -388,8 +388,8 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
   before. A new learner past `maxRegistrations` gets `403
   registration_limit_reached`; a launch from outside `allowedDomains` gets `403
   domain_not_allowed`.
-- To roll one lesson out to many portals, create a dispatch group and one
-  dispatch per portal with its `groupId`. `PATCH /dispatch-groups/:id` with
+- To roll one lesson or topic out to many portals, create a dispatch group
+  (`lessonId` or `topicId`) and one dispatch per portal with its `groupId`. `PATCH /dispatch-groups/:id` with
   `enabled` or `rotateKeys: true` applies to every dispatch in it that isn't
   revoked; `DELETE` revokes them all.
 - `GET /analytics/dispatches/:id` reports a portal's `users`, `avgCompletionPct`
@@ -820,6 +820,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] SCORM dispatch of a lesson to external LMSs (thin package, keyed launches, revoke / rotate / limits)
 - [x] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
 - [x] Dispatch of a topic (one SCO per lesson)
+- [x] Dispatch groups for topics
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
