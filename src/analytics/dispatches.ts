@@ -29,7 +29,8 @@ export interface DispatchAnalytics extends DispatchMetrics {
 
 export interface DispatchGroupAnalytics {
   groupId: string;
-  lessonId: string;
+  lessonId: string | null;
+  topicId: string | null;
   totals: { portals: number; users: number; avgCompletionPct: number; certificatesIssued: number };
   /** Busiest portal first. */
   portals: DispatchMetrics[];
@@ -40,6 +41,13 @@ interface Tally {
   completionSum: number;
 }
 
+const TOPIC_COURSES = { select: { chapters: { select: { lessons: { select: { courseId: true } } } } } } as const;
+
+/** How many courses a learner of a dispatch can complete: 1, or a topic's. */
+function courseCount(topic: { chapters: Array<{ lessons: Array<{ courseId: string }> }> } | null): number {
+  return topic ? new Set(topic.chapters.flatMap((c) => c.lessons.map((l) => l.courseId))).size : 1;
+}
+
 export async function getDispatchAnalytics(
   tenantId: string,
   dispatchId: string,
@@ -47,19 +55,10 @@ export async function getDispatchAnalytics(
 ): Promise<DispatchAnalytics | null> {
   const dispatch = await prisma.dispatch.findFirst({
     where: { id: dispatchId, tenantId },
-    select: {
-      id: true,
-      lessonId: true,
-      groupId: true,
-      topicId: true,
-      topic: { select: { chapters: { select: { lessons: { select: { courseId: true } } } } } },
-    },
+    select: { id: true, lessonId: true, groupId: true, topicId: true, topic: TOPIC_COURSES },
   });
   if (!dispatch) return null;
-  const courses = dispatch.topic
-    ? new Set(dispatch.topic.chapters.flatMap((c) => c.lessons.map((l) => l.courseId))).size
-    : 1;
-  const [tally] = await tallyDispatches(tenantId, [{ id: dispatch.id, courses }], prisma);
+  const [tally] = await tallyDispatches(tenantId, [{ id: dispatch.id, courses: courseCount(dispatch.topic) }], prisma);
   return { ...tally!.metrics, lessonId: dispatch.lessonId, topicId: dispatch.topicId, groupId: dispatch.groupId };
 }
 
@@ -70,17 +69,19 @@ export async function getDispatchGroupAnalytics(
 ): Promise<DispatchGroupAnalytics | null> {
   const group = await prisma.dispatchGroup.findFirst({
     where: { id: groupId, tenantId },
-    select: { id: true, lessonId: true },
+    select: { id: true, lessonId: true, topicId: true, topic: TOPIC_COURSES },
   });
   if (!group) return null;
+  const courses = courseCount(group.topic);
   const dispatches = await prisma.dispatch.findMany({ where: { groupId: group.id }, select: { id: true } });
-  const tallies = await tallyDispatches(tenantId, dispatches.map((d) => ({ id: d.id, courses: 1 })), prisma);
+  const tallies = await tallyDispatches(tenantId, dispatches.map((d) => ({ id: d.id, courses })), prisma);
 
   const users = tallies.reduce((n, t) => n + t.metrics.users, 0);
   const completionSum = tallies.reduce((n, t) => n + t.completionSum, 0);
   return {
     groupId: group.id,
     lessonId: group.lessonId,
+    topicId: group.topicId,
     totals: {
       portals: tallies.length,
       users,

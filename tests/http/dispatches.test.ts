@@ -247,12 +247,7 @@ describe('dispatches', () => {
   });
 
   it('refuses topic dispatches that cannot become one package', async () => {
-    for (const payload of [
-      { topicId, lessonId: lesson12 },
-      { topicId, groupId: 'g' },
-    ]) {
-      expect((await send('POST', '/dispatches', payload)).statusCode, JSON.stringify(payload)).toBe(400);
-    }
+    expect((await send('POST', '/dispatches', { topicId, lessonId: lesson12 })).statusCode).toBe(400);
     expect((await send('POST', '/dispatches', { topicId: 'missing' })).json().code).toBe('topic_not_found');
 
     const mixed = await create('/dispatches', { topicId });
@@ -415,6 +410,7 @@ describe('dispatches', () => {
     expect(fleet).toEqual({
       groupId: group.id,
       lessonId: lesson2004,
+      topicId: null,
       totals: { portals: 3, users: 3, avgCompletionPct: 50, certificatesIssued: 1 },
       portals: [
         { dispatchId: acme.id, portal: 'acme.lms.example', users: 2, avgCompletionPct: 75, certificatesIssued: 1 },
@@ -441,6 +437,44 @@ describe('dispatches', () => {
     ]);
   });
 
+  it('groups dispatches of a topic and averages its portals over the topic courses', async () => {
+    const group = await create('/dispatch-groups', { topicId, name: 'Topic fleet' });
+    expect(group).toMatchObject({ lessonId: null, topicId, name: 'Topic fleet', dispatches: 0, active: 0 });
+    const acme = await create('/dispatches', { groupId: group.id });
+    const globex = await create('/dispatches', { groupId: group.id, topicId });
+    expect(acme).toMatchObject({ lessonId: null, topicId, groupId: group.id });
+    expect((await send('GET', `/dispatch-groups?topicId=${topicId}`)).json().data).toEqual([
+      expect.objectContaining({ id: group.id, dispatches: 2, active: 2 }),
+    ]);
+    expect((await send('GET', `/dispatch-groups?lessonId=${lesson12}`)).json().data).toEqual([]);
+
+    const ada = (await launch(acme, 'u-1', PORTAL, lesson12)).json();
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${ada.attemptId}/commit`,
+      headers: { authorization: `Bearer ${ada.token}` },
+      payload: { values: { 'cmi.core.lesson_status': 'completed' } },
+    });
+    expect((await launch(globex, 'u-2', { referer: 'https://lms.globex.example/' }, lesson2004)).statusCode).toBe(201);
+
+    expect((await send('GET', `/analytics/dispatch-groups/${group.id}`)).json()).toEqual({
+      groupId: group.id,
+      lessonId: null,
+      topicId,
+      totals: { portals: 2, users: 2, avgCompletionPct: 25, certificatesIssued: 1 },
+      portals: [
+        { dispatchId: acme.id, portal: 'acme.lms.example', users: 1, avgCompletionPct: 50, certificatesIssued: 1 },
+        { dispatchId: globex.id, portal: 'lms.globex.example', users: 1, avgCompletionPct: 0, certificatesIssued: 0 },
+      ],
+    });
+
+    await send('PATCH', `/dispatch-groups/${group.id}`, { enabled: false });
+    expect((await launch(acme, 'u-1', PORTAL, lesson12)).json()).toMatchObject({ code: 'dispatch_inactive' });
+
+    expect((await send('DELETE', `/topics/${topicId}`)).statusCode).toBe(204);
+    expect((await send('GET', `/dispatch-groups/${group.id}`)).statusCode).toBe(404);
+  });
+
   it('emits dispatch.completed only for dispatched attempts that complete without failing', async () => {
     const dispatch = await create('/dispatches', { lessonId: lesson12 });
     const failed = (await launch(dispatch, 'u-1')).json();
@@ -465,15 +499,30 @@ describe('dispatches', () => {
   });
 
   it('validates dispatch groups', async () => {
-    for (const payload of [{ name: 'x' }, { lessonId: lesson12 }, { lessonId: lesson12, name: 'x'.repeat(201) }]) {
+    for (const payload of [
+      { name: 'x' },
+      { lessonId: lesson12 },
+      { lessonId: lesson12, name: 'x'.repeat(201) },
+      { lessonId: lesson12, topicId, name: 'x' },
+    ]) {
       expect((await send('POST', '/dispatch-groups', payload)).statusCode, JSON.stringify(payload)).toBe(400);
     }
     expect((await send('POST', '/dispatch-groups', { lessonId: 'missing', name: 'x' })).json().code).toBe('lesson_not_found');
+    expect((await send('POST', '/dispatch-groups', { topicId: 'missing', name: 'x' })).json().code).toBe('topic_not_found');
     const group = await create('/dispatch-groups', { lessonId: lesson12, name: 'Fleet' });
+    const topicGroup = await create('/dispatch-groups', { topicId, name: 'Topic fleet' });
 
     const wrongLesson = await send('POST', '/dispatches', { groupId: group.id, lessonId: lesson2004 });
     expect(wrongLesson.statusCode).toBe(400);
     expect(wrongLesson.json().message).toBe("lessonId must be the dispatch group's lesson");
+    const otherTopic = (await create('/topics', { title: 'Other' })).id;
+    for (const payload of [
+      { groupId: group.id, topicId },
+      { groupId: topicGroup.id, topicId: otherTopic },
+      { groupId: topicGroup.id, lessonId: lesson12 },
+    ]) {
+      expect((await send('POST', '/dispatches', payload)).statusCode, JSON.stringify(payload)).toBe(400);
+    }
     expect((await send('POST', '/dispatches', { groupId: 7 })).statusCode).toBe(400);
     expect((await send('POST', '/dispatches', { groupId: 'missing' })).json().code).toBe('dispatch_group_not_found');
     expect((await send('GET', '/dispatch-groups/missing')).statusCode).toBe(404);

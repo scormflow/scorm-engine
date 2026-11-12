@@ -166,12 +166,13 @@ model Topic {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  chapters     Chapter[]
-  entitlements Entitlement[]
-  exams        Exam[]
-  certificates Certificate[]
-  dispatches   Dispatch[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chapters       Chapter[]
+  entitlements   Entitlement[]
+  exams          Exam[]
+  certificates   Certificate[]
+  dispatches     Dispatch[]
+  dispatchGroups DispatchGroup[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
@@ -255,22 +256,25 @@ model Dispatch {
   @@index([groupId])
 }
 
-/// The dispatches of one lesson to a fleet of external portals, governed and
-/// reported on together.
+/// The dispatches of one lesson, or one topic, to a fleet of external portals,
+/// governed and reported on together.
 model DispatchGroup {
   id        String   @id @default(cuid())
   tenantId  String
-  lessonId  String
+  lessonId  String?
+  topicId   String?
   name      String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  lesson     Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  lesson     Lesson?    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  topic      Topic?     @relation(fields: [topicId], references: [id], onDelete: Cascade)
   dispatches Dispatch[]
 
   @@index([tenantId])
   @@index([lessonId])
+  @@index([topicId])
 }
 
 enum EntitlementStatus {
