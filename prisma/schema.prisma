@@ -189,9 +189,10 @@ model Chapter {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  topic   Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
-  lessons Lesson[]
-  exam    Exam?
+  topic      Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  lessons    Lesson[]
+  exam       Exam?
+  dispatches Dispatch[]
 
   @@index([topicId, position])
 }
@@ -222,14 +223,15 @@ model Lesson {
   @@index([courseId])
 }
 
-/// A lesson, or a whole topic, re-exported as a thin SCORM package for a
-/// third-party LMS. The package holds no content: launches from that LMS run
-/// here as attempts tagged with the dispatch, so disabling or revoking it cuts
-/// them off. Exactly one of lessonId and topicId is set.
+/// A lesson, a chapter or a whole topic, re-exported as a thin SCORM package
+/// for a third-party LMS. The package holds no content: launches from that LMS
+/// run here as attempts tagged with the dispatch, so disabling or revoking it
+/// cuts them off. Exactly one of lessonId, chapterId and topicId is set.
 model Dispatch {
   id               String    @id @default(cuid())
   tenantId         String
   lessonId         String?
+  chapterId        String?
   topicId          String?
   groupId          String?
   /// Embedded in the downloaded package; launches must present it.
@@ -246,12 +248,14 @@ model Dispatch {
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   lesson   Lesson?        @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  chapter  Chapter?       @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   topic    Topic?         @relation(fields: [topicId], references: [id], onDelete: Cascade)
   group    DispatchGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   attempts Attempt[]
 
   @@index([tenantId])
   @@index([lessonId])
+  @@index([chapterId])
   @@index([topicId])
   @@index([groupId])
 }

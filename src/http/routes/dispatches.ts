@@ -15,8 +15,8 @@ export interface DispatchRouteDeps {
 type Body = Record<string, unknown> | undefined;
 
 /**
- * SCORM dispatch: admins create and govern dispatches of a lesson or a topic
- * (one at a time or a whole group), and download them as packages for a
+ * SCORM dispatch: admins create and govern dispatches of a lesson, a chapter or
+ * a topic (one at a time or a whole group), and download them as packages for a
  * third-party LMS;
  * the package calls the public launch route with its key.
  */
@@ -40,8 +40,10 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       return dispatches.create(req.tenantId, req.body);
     });
 
-    app.get<{ Querystring: { lessonId?: string; topicId?: string; groupId?: string } }>('/dispatches', auth, async (req) =>
-      dispatches.list(req.tenantId, req.query),
+    app.get<{ Querystring: { lessonId?: string; chapterId?: string; topicId?: string; groupId?: string } }>(
+      '/dispatches',
+      auth,
+      async (req) => dispatches.list(req.tenantId, req.query),
     );
 
     app.get<{ Params: { id: string } }>('/dispatches/:id', auth, async (req) =>

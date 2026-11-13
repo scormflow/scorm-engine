@@ -86,6 +86,7 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
       learner: (c) => tables.learners.find((l) => l.id === c.learnerId) ?? null,
     },
     dispatch: {
+      chapter: (d) => tables.chapters.find((c) => c.id === d.chapterId) ?? null,
       topic: (d) => tables.topics.find((t) => t.id === d.topicId) ?? null,
     },
     dispatchGroup: {
@@ -241,6 +242,9 @@ export function createMemoryDb(seed: MemoryDbSeed): MemoryDb {
     keep(tables.lessons, (l) => l.chapterId === chapterId);
     for (const exam of tables.exams.filter((e) => e.chapterId === chapterId)) cascadeExam(exam.id);
     keep(tables.exams, (e) => e.chapterId === chapterId);
+    const dispatchIds = tables.dispatches.filter((d) => d.chapterId === chapterId).map((d) => d.id);
+    keep(tables.dispatches, (d) => dispatchIds.includes(d.id));
+    for (const attempt of tables.attempts) if (dispatchIds.includes(attempt.dispatchId)) attempt.dispatchId = null;
   }
 
   // Attempt.lesson is onDelete: SetNull; Dispatch.lesson cascades, and Attempt.dispatch is SetNull.

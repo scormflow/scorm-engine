@@ -13,8 +13,8 @@ export interface DispatchMetrics {
   users: number;
   /**
    * Mean of each learner's best completion: 100 once completed, else
-   * progress_measure. In a topic dispatch a learner's completion is averaged
-   * over the topic's courses.
+   * progress_measure. In a topic or chapter dispatch a learner's completion is
+   * averaged over its courses.
    */
   avgCompletionPct: number;
   /** Learners holding a certificate that isn't revoked. */
@@ -23,6 +23,7 @@ export interface DispatchMetrics {
 
 export interface DispatchAnalytics extends DispatchMetrics {
   lessonId: string | null;
+  chapterId: string | null;
   topicId: string | null;
   groupId: string | null;
 }
@@ -41,11 +42,15 @@ interface Tally {
   completionSum: number;
 }
 
-const TOPIC_COURSES = { select: { chapters: { select: { lessons: { select: { courseId: true } } } } } } as const;
+const CHAPTER_COURSES = { select: { lessons: { select: { courseId: true } } } } as const;
+const TOPIC_COURSES = { select: { chapters: CHAPTER_COURSES } } as const;
 
-/** How many courses a learner of a dispatch can complete: 1, or a topic's. */
-function courseCount(topic: { chapters: Array<{ lessons: Array<{ courseId: string }> }> } | null): number {
-  return topic ? new Set(topic.chapters.flatMap((c) => c.lessons.map((l) => l.courseId))).size : 1;
+type ChapterCourses = { lessons: Array<{ courseId: string }> };
+
+/** How many courses a learner of a dispatch can complete: 1, or a topic's or chapter's. */
+function courseCount(topic: { chapters: ChapterCourses[] } | null, chapter: ChapterCourses | null = null): number {
+  const chapters = topic?.chapters ?? (chapter ? [chapter] : null);
+  return chapters ? new Set(chapters.flatMap((c) => c.lessons.map((l) => l.courseId))).size : 1;
 }
 
 export async function getDispatchAnalytics(
@@ -55,11 +60,26 @@ export async function getDispatchAnalytics(
 ): Promise<DispatchAnalytics | null> {
   const dispatch = await prisma.dispatch.findFirst({
     where: { id: dispatchId, tenantId },
-    select: { id: true, lessonId: true, groupId: true, topicId: true, topic: TOPIC_COURSES },
+    select: {
+      id: true,
+      lessonId: true,
+      chapterId: true,
+      groupId: true,
+      topicId: true,
+      chapter: CHAPTER_COURSES,
+      topic: TOPIC_COURSES,
+    },
   });
   if (!dispatch) return null;
-  const [tally] = await tallyDispatches(tenantId, [{ id: dispatch.id, courses: courseCount(dispatch.topic) }], prisma);
-  return { ...tally!.metrics, lessonId: dispatch.lessonId, topicId: dispatch.topicId, groupId: dispatch.groupId };
+  const courses = courseCount(dispatch.topic, dispatch.chapter);
+  const [tally] = await tallyDispatches(tenantId, [{ id: dispatch.id, courses }], prisma);
+  return {
+    ...tally!.metrics,
+    lessonId: dispatch.lessonId,
+    chapterId: dispatch.chapterId,
+    topicId: dispatch.topicId,
+    groupId: dispatch.groupId,
+  };
 }
 
 export async function getDispatchGroupAnalytics(
@@ -94,7 +114,7 @@ export async function getDispatchGroupAnalytics(
   };
 }
 
-/** `courses` is how many courses a learner of the dispatch can complete: 1, or a topic's. */
+/** `courses` is how many courses a learner of the dispatch can complete: 1, or a topic's or chapter's. */
 async function tallyDispatches(
   tenantId: string,
   dispatches: Array<{ id: string; courses: number }>,
@@ -139,7 +159,7 @@ async function tallyDispatches(
     const completion = new Map<string, number>();
     for (const [key, pctDone] of best) {
       const learnerId = key.slice(0, key.indexOf('\n'));
-      // Capped: a course dropped from the topic still has its attempts.
+      // Capped: a course dropped from the topic or chapter still has its attempts.
       completion.set(learnerId, Math.min(100, (completion.get(learnerId) ?? 0) + pctDone / Math.max(courses, 1)));
     }
     const completionSum = [...completion.values()].reduce((n, v) => n + v, 0);

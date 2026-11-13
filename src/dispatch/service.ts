@@ -7,8 +7,8 @@ import type { EventSink } from '../webhooks/events.js';
 import { buildWrapperPackage } from './package.js';
 
 /**
- * SCORM dispatch: a lesson, or a whole topic, re-exported for a third-party
- * LMS.
+ * SCORM dispatch: a lesson, a chapter or a whole topic, re-exported for a
+ * third-party LMS.
  *
  * The downloaded package carries only the dispatch id and key; every launch
  * from the external LMS comes back here, so the engine tracks it like a
@@ -36,8 +36,9 @@ export type DispatchStatus = 'active' | 'disabled' | 'expired' | 'revoked';
 
 export interface DispatchView {
   id: string;
-  /** Exactly one of lessonId and topicId is set. */
+  /** Exactly one of lessonId, chapterId and topicId is set. */
   lessonId: string | null;
+  chapterId: string | null;
   topicId: string | null;
   groupId: string | null;
   key: string;
@@ -114,6 +115,7 @@ export function createDispatchService(deps: DispatchDeps) {
     deps.events?.emit(dispatch.tenantId, 'dispatch.revoked', {
       dispatchId: revoked.id,
       lessonId: revoked.lessonId,
+      chapterId: revoked.chapterId,
       topicId: revoked.topicId,
     });
     return revoked;
@@ -134,12 +136,16 @@ export function createDispatchService(deps: DispatchDeps) {
         throw new DispatchError(400, 'invalid_request', 'groupId must be a string');
       }
       const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
+      const chapterId = typeof body?.chapterId === 'string' ? body.chapterId : '';
       const topicId = typeof body?.topicId === 'string' ? body.topicId : '';
+      if (chapterId && (lessonId || topicId || body?.groupId)) {
+        throw new DispatchError(400, 'invalid_request', 'A chapter dispatch takes no lessonId, topicId or groupId');
+      }
       if (topicId && lessonId) {
         throw new DispatchError(400, 'invalid_request', 'A topic dispatch takes no lessonId');
       }
-      if (!topicId && !lessonId && !body?.groupId) {
-        throw new DispatchError(400, 'invalid_request', 'lessonId or topicId is required');
+      if (!topicId && !chapterId && !lessonId && !body?.groupId) {
+        throw new DispatchError(400, 'invalid_request', 'lessonId, chapterId or topicId is required');
       }
       const allowedDomains = readAllowedDomains(body?.allowedDomains ?? []);
       const maxRegistrations = readMaxRegistrations(body?.maxRegistrations);
@@ -154,21 +160,25 @@ export function createDispatchService(deps: DispatchDeps) {
         throw new DispatchError(400, 'invalid_request', "topicId must be the dispatch group's topic");
       }
 
-      let target: Pick<Dispatch, 'lessonId' | 'topicId'>;
-      if (topicId || group?.topicId) {
+      let target: Pick<Dispatch, 'lessonId' | 'chapterId' | 'topicId'>;
+      if (chapterId) {
+        const chapter = await prisma.chapter.findFirst({ where: { id: chapterId, tenantId }, select: { id: true } });
+        if (!chapter) throw new DispatchError(404, 'chapter_not_found', 'Chapter not found');
+        target = { lessonId: null, chapterId: chapter.id, topicId: null };
+      } else if (topicId || group?.topicId) {
         const topic = await prisma.topic.findFirst({
           where: { id: topicId || group!.topicId!, tenantId },
           select: { id: true },
         });
         if (!topic) throw new DispatchError(404, 'topic_not_found', 'Topic not found');
-        target = { lessonId: null, topicId: topic.id };
+        target = { lessonId: null, chapterId: null, topicId: topic.id };
       } else {
         const lesson = await prisma.lesson.findFirst({
           where: { id: lessonId || group!.lessonId!, tenantId },
           select: { id: true },
         });
         if (!lesson) throw new DispatchError(404, 'lesson_not_found', 'Lesson not found');
-        target = { lessonId: lesson.id, topicId: null };
+        target = { lessonId: lesson.id, chapterId: null, topicId: null };
       }
 
       const created = await prisma.dispatch.create({
@@ -186,6 +196,7 @@ export function createDispatchService(deps: DispatchDeps) {
       deps.events?.emit(tenantId, 'dispatch.created', {
         dispatchId: result.id,
         lessonId: result.lessonId,
+        chapterId: result.chapterId,
         topicId: result.topicId,
       });
       return result;
@@ -193,12 +204,18 @@ export function createDispatchService(deps: DispatchDeps) {
 
     async list(
       tenantId: string,
-      query: { lessonId?: string | undefined; topicId?: string | undefined; groupId?: string | undefined },
+      query: {
+        lessonId?: string | undefined;
+        chapterId?: string | undefined;
+        topicId?: string | undefined;
+        groupId?: string | undefined;
+      },
     ): Promise<{ data: DispatchView[] }> {
       const dispatches = await prisma.dispatch.findMany({
         where: {
           tenantId,
           ...(query.lessonId ? { lessonId: query.lessonId } : {}),
+          ...(query.chapterId ? { chapterId: query.chapterId } : {}),
           ...(query.topicId ? { topicId: query.topicId } : {}),
           ...(query.groupId ? { groupId: query.groupId } : {}),
         },
@@ -318,32 +335,33 @@ export function createDispatchService(deps: DispatchDeps) {
         };
       }
 
-      const topic = await prisma.topic.findUniqueOrThrow({
-        where: { id: dispatch.topicId! },
-        select: {
-          title: true,
-          chapters: {
-            orderBy: { position: 'asc' },
-            select: {
-              title: true,
-              lessons: {
-                orderBy: { position: 'asc' },
-                select: { id: true, title: true, course: { select: { scormVersion: true } } },
-              },
-            },
-          },
+      const chapterSelect = {
+        title: true,
+        lessons: {
+          orderBy: { position: 'asc' },
+          select: { id: true, title: true, course: { select: { scormVersion: true } } },
         },
-      });
-      const chapters = topic.chapters.filter((c) => c.lessons.length > 0);
+      } as const;
+      // A chapter dispatch is packaged like a topic holding just that chapter.
+      const kind = dispatch.chapterId ? 'chapter' : 'topic';
+      const source = dispatch.chapterId
+        ? await prisma.chapter
+            .findUniqueOrThrow({ where: { id: dispatch.chapterId }, select: chapterSelect })
+            .then((chapter) => ({ title: chapter.title, chapters: [chapter] }))
+        : await prisma.topic.findUniqueOrThrow({
+            where: { id: dispatch.topicId! },
+            select: { title: true, chapters: { orderBy: { position: 'asc' }, select: chapterSelect } },
+          });
+      const chapters = source.chapters.filter((c) => c.lessons.length > 0);
       if (chapters.length === 0) {
-        throw new DispatchError(409, 'topic_empty', 'A topic without lessons cannot be downloaded');
+        throw new DispatchError(409, `${kind}_empty`, `A ${kind} without lessons cannot be downloaded`);
       }
       // The loader speaks one SCORM version to the LMS, so every lesson has to share it.
       const versions = new Set(
         chapters.flatMap((c) => c.lessons.map((l) => SPEC_VERSION[l.course.scormVersion] ?? 'SCORM_1_2')),
       );
       if (versions.size > 1) {
-        throw new DispatchError(409, 'mixed_scorm_versions', "The topic's lessons use different SCORM versions", {
+        throw new DispatchError(409, 'mixed_scorm_versions', `The ${kind}'s lessons use different SCORM versions`, {
           versions: [...versions].sort(),
         });
       }
@@ -351,7 +369,7 @@ export function createDispatchService(deps: DispatchDeps) {
         filename: `dispatch-${dispatch.id}.zip`,
         body: buildWrapperPackage({
           ...wrapper,
-          title: topic.title,
+          title: source.title,
           version: [...versions][0]!,
           chapters: chapters.map((c) => ({ title: c.title, lessons: c.lessons.map(({ id, title }) => ({ id, title })) })),
         }),
@@ -399,15 +417,23 @@ export function createDispatchService(deps: DispatchDeps) {
         }
       }
 
-      // A topic dispatch's SCOs name the lesson they launch.
-      if (dispatch.topicId && (typeof body.lessonId !== 'string' || !body.lessonId)) {
-        throw new DispatchError(400, 'invalid_request', 'lessonId is required to launch a topic dispatch');
+      // A topic or chapter dispatch's SCOs name the lesson they launch.
+      if (!dispatch.lessonId && (typeof body.lessonId !== 'string' || !body.lessonId)) {
+        throw new DispatchError(
+          400,
+          'invalid_request',
+          `lessonId is required to launch a ${dispatch.chapterId ? 'chapter' : 'topic'} dispatch`,
+        );
       }
       const lesson = await prisma.lesson.findFirst({
         where: { id: dispatch.lessonId ?? (body.lessonId as string), tenantId: dispatch.tenantId },
-        select: { id: true, courseId: true, chapter: { select: { topicId: true } } },
+        select: { id: true, courseId: true, chapterId: true, chapter: { select: { topicId: true } } },
       });
-      if (!lesson || (dispatch.topicId && lesson.chapter.topicId !== dispatch.topicId)) {
+      if (
+        !lesson ||
+        (dispatch.topicId && lesson.chapter.topicId !== dispatch.topicId) ||
+        (dispatch.chapterId && lesson.chapterId !== dispatch.chapterId)
+      ) {
         throw new DispatchError(404, 'lesson_not_found', 'Lesson not found in this dispatch');
       }
       const lessonId = lesson.id;
@@ -426,6 +452,7 @@ export function createDispatchService(deps: DispatchDeps) {
       deps.events?.emit(dispatch.tenantId, 'dispatch.launched', {
         dispatchId: dispatch.id,
         lessonId,
+        chapterId: dispatch.chapterId,
         topicId: dispatch.topicId,
         attemptId: started.attemptId,
         learnerId,
@@ -520,6 +547,7 @@ function toView(dispatch: Dispatch, registrations: number): DispatchView {
   return {
     id: dispatch.id,
     lessonId: dispatch.lessonId,
+    chapterId: dispatch.chapterId,
     topicId: dispatch.topicId,
     groupId: dispatch.groupId,
     key: dispatch.key,

@@ -2,7 +2,8 @@
  * The thin SCORM package a dispatch downloads as.
  *
  * It holds a manifest and a loader page, never the course content: a lesson
- * dispatch is one SCO, a topic dispatch one SCO per lesson, grouped by chapter.
+ * dispatch is one SCO, a topic or chapter dispatch one SCO per lesson, grouped
+ * by chapter.
  * Launched inside a third-party LMS, the loader reads the learner from that
  * LMS's SCORM API, starts an attempt through `POST /dispatches/:id/launch`
  * and frames the engine's `/play` page. The player mirrors every commit back
@@ -18,7 +19,7 @@ export interface WrapperOptions {
   title: string;
   /** Runtime spec version of the lesson's course, e.g. `SCORM_1_2`. */
   version: string;
-  /** Set for a topic dispatch, whose SCOs launch the loader with `?lesson=<id>`. */
+  /** Set for a topic or chapter dispatch, whose SCOs launch the loader with `?lesson=<id>`. */
   chapters?: WrapperChapter[] | undefined;
 }
 
