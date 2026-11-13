@@ -95,8 +95,8 @@ DELETE /api/v1/exams/:id                      Delete an exam and its attempts
 POST   /api/v1/exams/:id/attempts             Submit answers → graded attempt
 GET    /api/v1/exams/:id/attempts             Graded attempts, newest first (?learnerId)
 
-POST   /api/v1/dispatches                     Dispatch a lesson or topic to an external LMS (domains, limits, expiry)
-GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId, ?topicId, ?groupId)
+POST   /api/v1/dispatches                     Dispatch a lesson, chapter or topic to an external LMS (domains, limits, expiry)
+GET    /api/v1/dispatches                     Dispatches, newest first (?lessonId, ?chapterId, ?topicId, ?groupId)
 GET    /api/v1/dispatches/:id                 A dispatch with its registration count
 PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, rotate the key
 DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
@@ -380,8 +380,9 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
 - Dispatch a whole topic with `topicId` instead: the package has an item per
   chapter and one SCO per lesson, each launching with its `lessonId`. All its
   lessons must share a SCORM version (`409 mixed_scorm_versions`), and a
-  learner's `avgCompletionPct` is averaged over the topic's courses. Topic
-  dispatches can't join a group.
+  learner's `avgCompletionPct` is averaged over the topic's courses.
+- `chapterId` dispatches a single chapter the same way, as one item with its
+  lessons. Chapter dispatches can't join a group.
 - `PATCH` with `enabled: false`, an `expiresAt` in the past or `DELETE` stops new
   launches and the runtime calls of attempts in progress (`403
   dispatch_inactive`). `rotateKey: true` invalidates every package downloaded

@@ -175,12 +175,12 @@ tags:
       access tier (`403 locked`) and `maxAttempts` (`409 max_attempts_reached`).
   - name: Dispatch
     description: |
-      Re-export a lesson, or a whole topic, as a SCORM package for a
+      Re-export a lesson, a chapter or a whole topic, as a SCORM package for a
       third-party LMS. The downloaded `.zip` holds a manifest (SCORM 1.2 or
       2004 4th Edition, matching the lessons' courses) and a loader page — not
       the content. A lesson dispatch is one SCO; a topic dispatch has an item
-      per chapter with one SCO per lesson, each launching the loader with
-      `?lesson=<lessonId>`. Launched in the LMS, the loader reads the learner from the LMS's
+      per chapter (a chapter dispatch, just its own) with one SCO per lesson,
+      each launching the loader with `?lesson=<lessonId>`. Launched in the LMS, the loader reads the learner from the LMS's
       SCORM API, calls `POST /dispatches/{dispatchId}/launch` with the
       dispatch key and frames the returned `/play` URL. The player mirrors each
       commit back to the loader, which replays it into the LMS, so both record
@@ -1280,6 +1280,9 @@ paths:
         - name: lessonId
           in: query
           schema: { type: string }
+        - name: chapterId
+          in: query
+          schema: { type: string }
         - name: topicId
           in: query
           schema: { type: string }
@@ -1301,12 +1304,12 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       tags: [Dispatch]
-      summary: Dispatch a lesson or a topic to an external LMS
+      summary: Dispatch a lesson, a chapter or a topic to an external LMS
       description: |
         Creates the dispatch with a new key. Emits `dispatch.created`. One of
-        `lessonId`, `groupId` or `topicId` is required; a dispatch in a group
-        is of the group's lesson or topic, and a topic dispatch takes no
-        `lessonId`.
+        `lessonId`, `groupId`, `chapterId` or `topicId` is required; a dispatch
+        in a group is of the group's lesson or topic, a topic dispatch takes no
+        `lessonId`, and a chapter dispatch takes no other target or group.
       requestBody:
         required: true
         content:
@@ -1316,6 +1319,7 @@ paths:
               properties:
                 lessonId: { type: string }
                 groupId: { type: string }
+                chapterId: { type: string }
                 topicId: { type: string }
                 allowedDomains:
                   type: array
@@ -1416,9 +1420,10 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: |
-            The dispatch is revoked (`dispatch_revoked`), or a topic dispatch's
-            topic has no lessons (`topic_empty`) or lessons of different SCORM
-            versions (`mixed_scorm_versions`, `details: { versions }`).
+            The dispatch is revoked (`dispatch_revoked`), or a topic or chapter
+            dispatch's topic or chapter has no lessons (`topic_empty`,
+            `chapter_empty`) or lessons of different SCORM versions
+            (`mixed_scorm_versions`, `details: { versions }`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1432,8 +1437,9 @@ paths:
       description: |
         Called by the downloaded package; authenticated by the dispatch key.
         Starts an attempt, or resumes the learner's open one, on the lesson's
-        course. A topic dispatch launches the lesson named by `lessonId`, which
-        must be in the topic (`404 lesson_not_found` otherwise). The portal is
+        course. A topic or chapter dispatch launches the lesson named by
+        `lessonId`, which must be in the topic or chapter (`404
+        lesson_not_found` otherwise). The portal is
         the hostname of the request's `Origin` (or else `Referer`). Emits
         `dispatch.launched`.
       security: []
@@ -1454,7 +1460,7 @@ paths:
                 learnerName: { type: string }
                 lessonId:
                   type: string
-                  description: Required for a topic dispatch; ignored for a lesson dispatch.
+                  description: Required for a topic or chapter dispatch; ignored for a lesson dispatch.
       responses:
         '200':
           description: The learner's open attempt was resumed.
@@ -4920,6 +4926,7 @@ components:
       required:
         - id
         - lessonId
+        - chapterId
         - topicId
         - groupId
         - key
@@ -4936,7 +4943,8 @@ components:
         id: { type: string }
         lessonId:
           type: [string, 'null']
-          description: Exactly one of `lessonId` and `topicId` is set.
+          description: Exactly one of `lessonId`, `chapterId` and `topicId` is set.
+        chapterId: { type: [string, 'null'] }
         topicId: { type: [string, 'null'] }
         groupId: { type: [string, 'null'] }
         key:
@@ -4999,8 +5007,8 @@ components:
           description: |
             Mean of each learner's best attempt: 100 once completed, else
             `cmi.progress_measure` as a percentage (0 when not reported). In a
-            topic dispatch a learner's best attempts are averaged over the
-            topic's courses. One decimal place.
+            topic or chapter dispatch a learner's best attempts are averaged
+            over its courses. One decimal place.
         certificatesIssued:
           type: integer
           minimum: 0
@@ -5009,9 +5017,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/DispatchMetrics'
         - type: object
-          required: [lessonId, topicId, groupId]
+          required: [lessonId, chapterId, topicId, groupId]
           properties:
             lessonId: { type: [string, 'null'] }
+            chapterId: { type: [string, 'null'] }
             topicId: { type: [string, 'null'] }
             groupId: { type: [string, 'null'] }
     DispatchGroupAnalytics:
