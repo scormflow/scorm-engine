@@ -194,8 +194,8 @@ tags:
       attempts already running (`403 dispatch_inactive`); rotating the key
       breaks every copy of the package downloaded before.
 
-      A dispatch group ties together the dispatches of one lesson, or one
-      topic, to many portals: it disables, re-enables, re-keys or revokes them in one call,
+      A dispatch group ties together the dispatches of one lesson, chapter or
+      topic to many portals: it disables, re-enables, re-keys or revokes them in one call,
       and `/analytics/dispatch-groups/{groupId}` rolls their users,
       completion and certificates up into totals and a per-portal leaderboard.
   - name: Replay
@@ -1308,8 +1308,8 @@ paths:
       description: |
         Creates the dispatch with a new key. Emits `dispatch.created`. One of
         `lessonId`, `groupId`, `chapterId` or `topicId` is required; a dispatch
-        in a group is of the group's lesson or topic, a topic dispatch takes no
-        `lessonId`, and a chapter dispatch takes no other target or group.
+        in a group is of the group's lesson, chapter or topic, and a topic or
+        chapter dispatch takes no other target.
       requestBody:
         required: true
         content:
@@ -1497,6 +1497,9 @@ paths:
         - name: lessonId
           in: query
           schema: { type: string }
+        - name: chapterId
+          in: query
+          schema: { type: string }
         - name: topicId
           in: query
           schema: { type: string }
@@ -1515,10 +1518,10 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       tags: [Dispatch]
-      summary: Create a group for dispatching a lesson or a topic to many portals
+      summary: Create a group for dispatching a lesson, a chapter or a topic to many portals
       description: |
-        Exactly one of `lessonId` and `topicId` is required. Add dispatches to
-        it with `POST /dispatches` and `groupId`.
+        Exactly one of `lessonId`, `chapterId` and `topicId` is required. Add
+        dispatches to it with `POST /dispatches` and `groupId`.
       requestBody:
         required: true
         content:
@@ -1528,6 +1531,7 @@ paths:
               required: [name]
               properties:
                 lessonId: { type: string }
+                chapterId: { type: string }
                 topicId: { type: string }
                 name: { type: string, minLength: 1, maxLength: 200 }
       responses:
@@ -4970,12 +4974,13 @@ components:
         updatedAt: { type: string, format: date-time }
     DispatchGroup:
       type: object
-      required: [id, lessonId, topicId, name, dispatches, active, createdAt, updatedAt]
+      required: [id, lessonId, chapterId, topicId, name, dispatches, active, createdAt, updatedAt]
       properties:
         id: { type: string }
         lessonId:
           type: [string, 'null']
-          description: Exactly one of `lessonId` and `topicId` is set.
+          description: Exactly one of `lessonId`, `chapterId` and `topicId` is set.
+        chapterId: { type: [string, 'null'] }
         topicId: { type: [string, 'null'] }
         name: { type: string }
         dispatches:
@@ -5025,10 +5030,11 @@ components:
             groupId: { type: [string, 'null'] }
     DispatchGroupAnalytics:
       type: object
-      required: [groupId, lessonId, topicId, totals, portals]
+      required: [groupId, lessonId, chapterId, topicId, totals, portals]
       properties:
         groupId: { type: string }
         lessonId: { type: [string, 'null'] }
+        chapterId: { type: [string, 'null'] }
         topicId: { type: [string, 'null'] }
         totals:
           type: object

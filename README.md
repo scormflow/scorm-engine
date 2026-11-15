@@ -102,8 +102,8 @@ PATCH  /api/v1/dispatches/:id                 Enable / disable, change limits, r
 DELETE /api/v1/dispatches/:id                 Revoke: ends every launch from the external LMS
 GET    /api/v1/dispatches/:id/download        The SCORM package to upload to that LMS
 POST   /api/v1/dispatches/:id/launch          Called by the package (dispatch key, no API key)
-POST   /api/v1/dispatch-groups                Group a lesson's or topic's dispatches to many portals
-GET    /api/v1/dispatch-groups                Groups, newest first (?lessonId, ?topicId)
+POST   /api/v1/dispatch-groups                Group a lesson's, chapter's or topic's dispatches to many portals
+GET    /api/v1/dispatch-groups                Groups, newest first (?lessonId, ?chapterId, ?topicId)
 GET    /api/v1/dispatch-groups/:id            A group with its dispatch counts
 PATCH  /api/v1/dispatch-groups/:id            Rename; enable / disable / re-key every dispatch in it
 DELETE /api/v1/dispatch-groups/:id            Revoke every dispatch in the group
@@ -382,15 +382,15 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
   lessons must share a SCORM version (`409 mixed_scorm_versions`), and a
   learner's `avgCompletionPct` is averaged over the topic's courses.
 - `chapterId` dispatches a single chapter the same way, as one item with its
-  lessons. Chapter dispatches can't join a group.
+  lessons.
 - `PATCH` with `enabled: false`, an `expiresAt` in the past or `DELETE` stops new
   launches and the runtime calls of attempts in progress (`403
   dispatch_inactive`). `rotateKey: true` invalidates every package downloaded
   before. A new learner past `maxRegistrations` gets `403
   registration_limit_reached`; a launch from outside `allowedDomains` gets `403
   domain_not_allowed`.
-- To roll one lesson or topic out to many portals, create a dispatch group
-  (`lessonId` or `topicId`) and one dispatch per portal with its `groupId`. `PATCH /dispatch-groups/:id` with
+- To roll one lesson, chapter or topic out to many portals, create a dispatch group
+  (`lessonId`, `chapterId` or `topicId`) and one dispatch per portal with its `groupId`. `PATCH /dispatch-groups/:id` with
   `enabled` or `rotateKeys: true` applies to every dispatch in it that isn't
   revoked; `DELETE` revokes them all.
 - `GET /analytics/dispatches/:id` reports a portal's `users`, `avgCompletionPct`
@@ -822,6 +822,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Dispatch groups and per-portal roll-up analytics (users, avg completion, certificates)
 - [x] Dispatch of a topic (one SCO per lesson)
 - [x] Dispatch groups for topics
+- [x] Dispatch groups for chapters
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
