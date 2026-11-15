@@ -70,8 +70,10 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       return dispatches.createGroup(req.tenantId, req.body);
     });
 
-    app.get<{ Querystring: { lessonId?: string; topicId?: string } }>('/dispatch-groups', auth, async (req) =>
-      dispatches.listGroups(req.tenantId, req.query),
+    app.get<{ Querystring: { lessonId?: string; chapterId?: string; topicId?: string } }>(
+      '/dispatch-groups',
+      auth,
+      async (req) => dispatches.listGroups(req.tenantId, req.query),
     );
 
     app.get<{ Params: { id: string } }>('/dispatch-groups/:id', auth, async (req) =>

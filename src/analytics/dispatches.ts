@@ -31,6 +31,7 @@ export interface DispatchAnalytics extends DispatchMetrics {
 export interface DispatchGroupAnalytics {
   groupId: string;
   lessonId: string | null;
+  chapterId: string | null;
   topicId: string | null;
   totals: { portals: number; users: number; avgCompletionPct: number; certificatesIssued: number };
   /** Busiest portal first. */
@@ -89,10 +90,17 @@ export async function getDispatchGroupAnalytics(
 ): Promise<DispatchGroupAnalytics | null> {
   const group = await prisma.dispatchGroup.findFirst({
     where: { id: groupId, tenantId },
-    select: { id: true, lessonId: true, topicId: true, topic: TOPIC_COURSES },
+    select: {
+      id: true,
+      lessonId: true,
+      chapterId: true,
+      topicId: true,
+      chapter: CHAPTER_COURSES,
+      topic: TOPIC_COURSES,
+    },
   });
   if (!group) return null;
-  const courses = courseCount(group.topic);
+  const courses = courseCount(group.topic, group.chapter);
   const dispatches = await prisma.dispatch.findMany({ where: { groupId: group.id }, select: { id: true } });
   const tallies = await tallyDispatches(tenantId, dispatches.map((d) => ({ id: d.id, courses })), prisma);
 
@@ -101,6 +109,7 @@ export async function getDispatchGroupAnalytics(
   return {
     groupId: group.id,
     lessonId: group.lessonId,
+    chapterId: group.chapterId,
     topicId: group.topicId,
     totals: {
       portals: tallies.length,

@@ -189,10 +189,11 @@ model Chapter {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  topic      Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
-  lessons    Lesson[]
-  exam       Exam?
-  dispatches Dispatch[]
+  topic          Topic           @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  lessons        Lesson[]
+  exam           Exam?
+  dispatches     Dispatch[]
+  dispatchGroups DispatchGroup[]
 
   @@index([topicId, position])
 }
@@ -260,12 +261,13 @@ model Dispatch {
   @@index([groupId])
 }
 
-/// The dispatches of one lesson, or one topic, to a fleet of external portals,
-/// governed and reported on together.
+/// The dispatches of one lesson, chapter or topic to a fleet of external
+/// portals, governed and reported on together.
 model DispatchGroup {
   id        String   @id @default(cuid())
   tenantId  String
   lessonId  String?
+  chapterId String?
   topicId   String?
   name      String
   createdAt DateTime @default(now())
@@ -273,11 +275,13 @@ model DispatchGroup {
 
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   lesson     Lesson?    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  chapter    Chapter?   @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   topic      Topic?     @relation(fields: [topicId], references: [id], onDelete: Cascade)
   dispatches Dispatch[]
 
   @@index([tenantId])
   @@index([lessonId])
+  @@index([chapterId])
   @@index([topicId])
 }
 

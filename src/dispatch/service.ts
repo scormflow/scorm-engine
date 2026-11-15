@@ -56,8 +56,9 @@ export interface DispatchView {
 
 export interface DispatchGroupView {
   id: string;
-  /** Exactly one of lessonId and topicId is set. */
+  /** Exactly one of lessonId, chapterId and topicId is set. */
   lessonId: string | null;
+  chapterId: string | null;
   topicId: string | null;
   name: string;
   /** Dispatches in the group, and how many of them can currently be launched. */
@@ -101,6 +102,7 @@ export function createDispatchService(deps: DispatchDeps) {
     return {
       id: group.id,
       lessonId: group.lessonId,
+      chapterId: group.chapterId,
       topicId: group.topicId,
       name: group.name,
       dispatches: members.length,
@@ -138,8 +140,8 @@ export function createDispatchService(deps: DispatchDeps) {
       const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
       const chapterId = typeof body?.chapterId === 'string' ? body.chapterId : '';
       const topicId = typeof body?.topicId === 'string' ? body.topicId : '';
-      if (chapterId && (lessonId || topicId || body?.groupId)) {
-        throw new DispatchError(400, 'invalid_request', 'A chapter dispatch takes no lessonId, topicId or groupId');
+      if (chapterId && (lessonId || topicId)) {
+        throw new DispatchError(400, 'invalid_request', 'A chapter dispatch takes no lessonId or topicId');
       }
       if (topicId && lessonId) {
         throw new DispatchError(400, 'invalid_request', 'A topic dispatch takes no lessonId');
@@ -151,18 +153,24 @@ export function createDispatchService(deps: DispatchDeps) {
       const maxRegistrations = readMaxRegistrations(body?.maxRegistrations);
       const expiresAt = readExpiresAt(body?.expiresAt);
 
-      // A dispatch in a group defaults to, and must be of, the group's lesson or topic.
+      // A dispatch in a group defaults to, and must be of, the group's lesson, chapter or topic.
       const group = body?.groupId ? await findGroup(tenantId, body.groupId) : null;
       if (group && lessonId && lessonId !== group.lessonId) {
         throw new DispatchError(400, 'invalid_request', "lessonId must be the dispatch group's lesson");
+      }
+      if (group && chapterId && chapterId !== group.chapterId) {
+        throw new DispatchError(400, 'invalid_request', "chapterId must be the dispatch group's chapter");
       }
       if (group && topicId && topicId !== group.topicId) {
         throw new DispatchError(400, 'invalid_request', "topicId must be the dispatch group's topic");
       }
 
       let target: Pick<Dispatch, 'lessonId' | 'chapterId' | 'topicId'>;
-      if (chapterId) {
-        const chapter = await prisma.chapter.findFirst({ where: { id: chapterId, tenantId }, select: { id: true } });
+      if (chapterId || group?.chapterId) {
+        const chapter = await prisma.chapter.findFirst({
+          where: { id: chapterId || group!.chapterId!, tenantId },
+          select: { id: true },
+        });
         if (!chapter) throw new DispatchError(404, 'chapter_not_found', 'Chapter not found');
         target = { lessonId: null, chapterId: chapter.id, topicId: null };
       } else if (topicId || group?.topicId) {
@@ -248,31 +256,48 @@ export function createDispatchService(deps: DispatchDeps) {
 
     async createGroup(tenantId: string, body: Body): Promise<DispatchGroupView> {
       const lessonId = typeof body?.lessonId === 'string' ? body.lessonId : '';
+      const chapterId = typeof body?.chapterId === 'string' ? body.chapterId : '';
       const topicId = typeof body?.topicId === 'string' ? body.topicId : '';
-      if (Boolean(lessonId) === Boolean(topicId)) {
-        throw new DispatchError(400, 'invalid_request', 'Exactly one of lessonId and topicId is required');
+      if ([lessonId, chapterId, topicId].filter(Boolean).length !== 1) {
+        throw new DispatchError(400, 'invalid_request', 'Exactly one of lessonId, chapterId and topicId is required');
       }
       const name = readName(body?.name);
       if (topicId) {
         const topic = await prisma.topic.findFirst({ where: { id: topicId, tenantId }, select: { id: true } });
         if (!topic) throw new DispatchError(404, 'topic_not_found', 'Topic not found');
         return groupView(
-          await prisma.dispatchGroup.create({ data: { tenantId, lessonId: null, topicId: topic.id, name } }),
+          await prisma.dispatchGroup.create({
+            data: { tenantId, lessonId: null, chapterId: null, topicId: topic.id, name },
+          }),
+        );
+      }
+      if (chapterId) {
+        const chapter = await prisma.chapter.findFirst({ where: { id: chapterId, tenantId }, select: { id: true } });
+        if (!chapter) throw new DispatchError(404, 'chapter_not_found', 'Chapter not found');
+        return groupView(
+          await prisma.dispatchGroup.create({
+            data: { tenantId, lessonId: null, chapterId: chapter.id, topicId: null, name },
+          }),
         );
       }
       const lesson = await prisma.lesson.findFirst({ where: { id: lessonId, tenantId }, select: { id: true } });
       if (!lesson) throw new DispatchError(404, 'lesson_not_found', 'Lesson not found');
-      return groupView(await prisma.dispatchGroup.create({ data: { tenantId, lessonId: lesson.id, topicId: null, name } }));
+      return groupView(
+        await prisma.dispatchGroup.create({
+          data: { tenantId, lessonId: lesson.id, chapterId: null, topicId: null, name },
+        }),
+      );
     },
 
     async listGroups(
       tenantId: string,
-      query: { lessonId?: string | undefined; topicId?: string | undefined },
+      query: { lessonId?: string | undefined; chapterId?: string | undefined; topicId?: string | undefined },
     ): Promise<{ data: DispatchGroupView[] }> {
       const groups = await prisma.dispatchGroup.findMany({
         where: {
           tenantId,
           ...(query.lessonId ? { lessonId: query.lessonId } : {}),
+          ...(query.chapterId ? { chapterId: query.chapterId } : {}),
           ...(query.topicId ? { topicId: query.topicId } : {}),
         },
         orderBy: { createdAt: 'desc' },

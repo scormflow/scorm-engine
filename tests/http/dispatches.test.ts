@@ -492,6 +492,7 @@ describe('dispatches', () => {
     expect(fleet).toEqual({
       groupId: group.id,
       lessonId: lesson2004,
+      chapterId: null,
       topicId: null,
       totals: { portals: 3, users: 3, avgCompletionPct: 50, certificatesIssued: 1 },
       portals: [
@@ -521,7 +522,7 @@ describe('dispatches', () => {
 
   it('groups dispatches of a topic and averages its portals over the topic courses', async () => {
     const group = await create('/dispatch-groups', { topicId, name: 'Topic fleet' });
-    expect(group).toMatchObject({ lessonId: null, topicId, name: 'Topic fleet', dispatches: 0, active: 0 });
+    expect(group).toMatchObject({ lessonId: null, chapterId: null, topicId, name: 'Topic fleet', dispatches: 0, active: 0 });
     const acme = await create('/dispatches', { groupId: group.id });
     const globex = await create('/dispatches', { groupId: group.id, topicId });
     expect(acme).toMatchObject({ lessonId: null, topicId, groupId: group.id });
@@ -542,6 +543,7 @@ describe('dispatches', () => {
     expect((await send('GET', `/analytics/dispatch-groups/${group.id}`)).json()).toEqual({
       groupId: group.id,
       lessonId: null,
+      chapterId: null,
       topicId,
       totals: { portals: 2, users: 2, avgCompletionPct: 25, certificatesIssued: 1 },
       portals: [
@@ -554,6 +556,46 @@ describe('dispatches', () => {
     expect((await launch(acme, 'u-1', PORTAL, lesson12)).json()).toMatchObject({ code: 'dispatch_inactive' });
 
     expect((await send('DELETE', `/topics/${topicId}`)).statusCode).toBe(204);
+    expect((await send('GET', `/dispatch-groups/${group.id}`)).statusCode).toBe(404);
+  });
+
+  it('groups dispatches of a chapter and averages its portals over the chapter courses', async () => {
+    const basics = db.tables.lessons.find((l) => l.id === lesson12)!.chapterId;
+    const group = await create('/dispatch-groups', { chapterId: basics, name: 'Chapter fleet' });
+    expect(group).toMatchObject({ lessonId: null, chapterId: basics, topicId: null, dispatches: 0, active: 0 });
+    const acme = await create('/dispatches', { groupId: group.id });
+    const globex = await create('/dispatches', { groupId: group.id, chapterId: basics });
+    expect(acme).toMatchObject({ lessonId: null, chapterId: basics, topicId: null, groupId: group.id });
+    expect((await send('GET', `/dispatch-groups?chapterId=${basics}`)).json().data).toEqual([
+      expect.objectContaining({ id: group.id, dispatches: 2, active: 2 }),
+    ]);
+    expect((await send('GET', `/dispatch-groups?topicId=${topicId}`)).json().data).toEqual([]);
+
+    const ada = (await launch(acme, 'u-1', PORTAL, lesson12)).json();
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/attempts/${ada.attemptId}/commit`,
+      headers: { authorization: `Bearer ${ada.token}` },
+      payload: { values: { 'cmi.core.lesson_status': 'completed' } },
+    });
+    expect((await launch(globex, 'u-2', { referer: 'https://lms.globex.example/' }, lesson2004)).statusCode).toBe(201);
+
+    expect((await send('GET', `/analytics/dispatch-groups/${group.id}`)).json()).toEqual({
+      groupId: group.id,
+      lessonId: null,
+      chapterId: basics,
+      topicId: null,
+      totals: { portals: 2, users: 2, avgCompletionPct: 25, certificatesIssued: 1 },
+      portals: [
+        { dispatchId: acme.id, portal: 'acme.lms.example', users: 1, avgCompletionPct: 50, certificatesIssued: 1 },
+        { dispatchId: globex.id, portal: 'lms.globex.example', users: 1, avgCompletionPct: 0, certificatesIssued: 0 },
+      ],
+    });
+
+    await send('PATCH', `/dispatch-groups/${group.id}`, { enabled: false });
+    expect((await launch(globex, 'u-2', PORTAL, lesson2004)).json()).toMatchObject({ code: 'dispatch_inactive' });
+
+    expect((await send('DELETE', `/chapters/${basics}`)).statusCode).toBe(204);
     expect((await send('GET', `/dispatch-groups/${group.id}`)).statusCode).toBe(404);
   });
 
@@ -581,27 +623,37 @@ describe('dispatches', () => {
   });
 
   it('validates dispatch groups', async () => {
+    const basics = db.tables.lessons.find((l) => l.id === lesson12)!.chapterId;
     for (const payload of [
       { name: 'x' },
       { lessonId: lesson12 },
       { lessonId: lesson12, name: 'x'.repeat(201) },
       { lessonId: lesson12, topicId, name: 'x' },
+      { chapterId: basics, topicId, name: 'x' },
     ]) {
       expect((await send('POST', '/dispatch-groups', payload)).statusCode, JSON.stringify(payload)).toBe(400);
     }
     expect((await send('POST', '/dispatch-groups', { lessonId: 'missing', name: 'x' })).json().code).toBe('lesson_not_found');
+    expect((await send('POST', '/dispatch-groups', { chapterId: 'missing', name: 'x' })).json().code).toBe('chapter_not_found');
     expect((await send('POST', '/dispatch-groups', { topicId: 'missing', name: 'x' })).json().code).toBe('topic_not_found');
     const group = await create('/dispatch-groups', { lessonId: lesson12, name: 'Fleet' });
     const topicGroup = await create('/dispatch-groups', { topicId, name: 'Topic fleet' });
+    const chapterGroup = await create('/dispatch-groups', { chapterId: basics, name: 'Chapter fleet' });
 
     const wrongLesson = await send('POST', '/dispatches', { groupId: group.id, lessonId: lesson2004 });
     expect(wrongLesson.statusCode).toBe(400);
     expect(wrongLesson.json().message).toBe("lessonId must be the dispatch group's lesson");
     const otherTopic = (await create('/topics', { title: 'Other' })).id;
+    const otherChapter = (await create(`/topics/${topicId}/chapters`, { title: 'Other' })).id;
+    const wrongChapter = await send('POST', '/dispatches', { groupId: chapterGroup.id, chapterId: otherChapter });
+    expect(wrongChapter.json()).toMatchObject({ code: 'invalid_request', message: "chapterId must be the dispatch group's chapter" });
     for (const payload of [
       { groupId: group.id, topicId },
       { groupId: topicGroup.id, topicId: otherTopic },
       { groupId: topicGroup.id, lessonId: lesson12 },
+      { groupId: topicGroup.id, chapterId: basics },
+      { groupId: chapterGroup.id, topicId },
+      { groupId: chapterGroup.id, lessonId: lesson12 },
     ]) {
       expect((await send('POST', '/dispatches', payload)).statusCode, JSON.stringify(payload)).toBe(400);
     }
