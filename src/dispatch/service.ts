@@ -2,9 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import type { Dispatch, DispatchGroup, PrismaClient } from '@prisma/client';
 
+import type { StorageAdapter } from '../storage/types.js';
 import { SPEC_VERSION, startOrResumeAttempt, type StartedAttempt } from '../tracking/index.js';
+import type { VersionFile } from '../versioning/diff.js';
 import type { EventSink } from '../webhooks/events.js';
-import { buildWrapperPackage } from './package.js';
+import { buildWrapperPackage, type WrapperContent, type ZipFile } from './package.js';
 
 /**
  * SCORM dispatch: a lesson, a chapter or a whole topic, re-exported for a
@@ -29,6 +31,8 @@ export class DispatchError extends Error {
 
 export interface DispatchDeps {
   prisma: PrismaClient;
+  /** Needed only to download packages with embedded content. */
+  storage?: StorageAdapter | undefined;
   events?: EventSink | undefined;
 }
 
@@ -80,6 +84,9 @@ const MAX_DOMAINS = 50;
 const MAX_LEARNER_ID = 255;
 const MAX_NAME = 200;
 const HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+// The package is built in memory as a plain (non-ZIP64) zip.
+const MAX_EMBED_BYTES = 1024 ** 3;
+const MAX_EMBED_FILES = 65_000;
 
 export function createDispatchService(deps: DispatchDeps) {
   const { prisma } = deps;
@@ -121,6 +128,54 @@ export function createDispatchService(deps: DispatchDeps) {
       topicId: revoked.topicId,
     });
     return revoked;
+  }
+
+  /**
+   * The files of each lesson's course for a package that embeds them: the
+   * current release, minus its manifest, in a `content/<courseId>/` folder.
+   */
+  async function embeddedContent(lessons: Array<{ id: string; courseId: string }>): Promise<WrapperContent> {
+    if (!deps.storage) throw new Error('Dispatch service has no storage to embed content from');
+    const files: ZipFile[] = [];
+    const launch: Record<string, string> = {};
+    const launchByCourse = new Map<string, string>();
+    let bytes = 0;
+    for (const lesson of lessons) {
+      let path = launchByCourse.get(lesson.courseId);
+      if (!path) {
+        const { currentVersion: release } = await prisma.course.findUniqueOrThrow({
+          where: { id: lesson.courseId },
+          select: { currentVersion: { select: { storageKey: true, launchUrl: true, files: true } } },
+        });
+        if (!release || !Array.isArray(release.files)) {
+          throw new DispatchError(
+            409,
+            'content_not_embeddable',
+            "The course's release has no file list to embed; publish a new release of it first",
+            { courseId: lesson.courseId },
+          );
+        }
+        const folder = `content/${lesson.courseId}`;
+        for (const file of release.files as unknown as VersionFile[]) {
+          if (file.path === 'imsmanifest.xml') continue;
+          bytes += file.sizeBytes;
+          if (bytes > MAX_EMBED_BYTES || files.length >= MAX_EMBED_FILES) {
+            throw new DispatchError(409, 'package_too_large', 'The content is too large to embed in one package', {
+              maxBytes: MAX_EMBED_BYTES,
+              maxFiles: MAX_EMBED_FILES,
+            });
+          }
+          const stream = await deps.storage.get(`${release.storageKey}/${file.path}`);
+          files.push({ path: `${folder}/${file.path}`, data: Buffer.concat(await stream.toArray()) });
+        }
+        const prefix = `${release.storageKey}/`;
+        const href = release.launchUrl.startsWith(prefix) ? release.launchUrl.slice(prefix.length) : release.launchUrl;
+        path = `${folder}/${href}`;
+        launchByCourse.set(lesson.courseId, path);
+      }
+      launch[lesson.id] = path;
+    }
+    return { files, launch };
   }
 
   async function registrations(dispatchId: string): Promise<number> {
@@ -338,8 +393,17 @@ export function createDispatchService(deps: DispatchDeps) {
       return groupView(group);
     },
 
-    /** The package to upload to the external LMS, pointing launches at `apiBase`. */
-    async download(tenantId: string, id: string, apiBase: string): Promise<{ filename: string; body: Buffer }> {
+    /**
+     * The package to upload to the external LMS, pointing launches at `apiBase`.
+     * With `embed` it carries the lessons' course content instead of streaming
+     * it from the engine.
+     */
+    async download(
+      tenantId: string,
+      id: string,
+      apiBase: string,
+      embed = false,
+    ): Promise<{ filename: string; body: Buffer }> {
       const dispatch = await find(tenantId, id);
       if (dispatch.revokedAt) {
         throw new DispatchError(409, 'dispatch_revoked', 'A revoked dispatch cannot be downloaded');
@@ -348,7 +412,7 @@ export function createDispatchService(deps: DispatchDeps) {
       if (dispatch.lessonId) {
         const lesson = await prisma.lesson.findUniqueOrThrow({
           where: { id: dispatch.lessonId },
-          select: { title: true, course: { select: { scormVersion: true } } },
+          select: { id: true, title: true, courseId: true, course: { select: { scormVersion: true } } },
         });
         return {
           filename: `dispatch-${dispatch.id}.zip`,
@@ -356,6 +420,7 @@ export function createDispatchService(deps: DispatchDeps) {
             ...wrapper,
             title: lesson.title,
             version: SPEC_VERSION[lesson.course.scormVersion] ?? 'SCORM_1_2',
+            content: embed ? await embeddedContent([lesson]) : undefined,
           }),
         };
       }
@@ -364,7 +429,7 @@ export function createDispatchService(deps: DispatchDeps) {
         title: true,
         lessons: {
           orderBy: { position: 'asc' },
-          select: { id: true, title: true, course: { select: { scormVersion: true } } },
+          select: { id: true, title: true, courseId: true, course: { select: { scormVersion: true } } },
         },
       } as const;
       // A chapter dispatch is packaged like a topic holding just that chapter.
@@ -397,6 +462,7 @@ export function createDispatchService(deps: DispatchDeps) {
           title: source.title,
           version: [...versions][0]!,
           chapters: chapters.map((c) => ({ title: c.title, lessons: c.lessons.map(({ id, title }) => ({ id, title })) })),
+          content: embed ? await embeddedContent(chapters.flatMap((c) => c.lessons)) : undefined,
         }),
       };
     },

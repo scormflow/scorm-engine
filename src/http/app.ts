@@ -179,7 +179,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(topicRoutes({ prisma, completions }));
       await api.register(entitlementRoutes({ prisma, events }));
       await api.register(examRoutes({ prisma, events, completions }));
-      await api.register(dispatchRoutes({ prisma, env, events }));
+      await api.register(dispatchRoutes({ prisma, storage, env, events }));
       await api.register(contentRoutes({ prisma, storage }));
       await api.register(
         attemptsRoutes({ prisma, validationMode: env.SCORM_VALIDATION_MODE, events, certificates, completions, exams }),

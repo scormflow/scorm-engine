@@ -3,11 +3,13 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type { PrismaClient } from '../../db/client.js';
 import type { Env } from '../../config/env.js';
 import { createDispatchService, DispatchError } from '../../dispatch/index.js';
+import type { StorageAdapter } from '../../storage/types.js';
 import type { EventSink } from '../../webhooks/events.js';
 import { baseUrl } from '../launch.js';
 
 export interface DispatchRouteDeps {
   prisma: PrismaClient;
+  storage: StorageAdapter;
   env: Env;
   events?: EventSink | undefined;
 }
@@ -58,12 +60,17 @@ export function dispatchRoutes(deps: DispatchRouteDeps): FastifyPluginAsync {
       dispatches.revoke(req.tenantId, req.params.id),
     );
 
-    app.get<{ Params: { id: string } }>('/dispatches/:id/download', auth, async (req, reply) => {
-      const { filename, body } = await dispatches.download(req.tenantId, req.params.id, baseUrl(req));
-      reply.header('Content-Disposition', `attachment; filename="${filename}"`);
-      reply.type('application/zip');
-      return body;
-    });
+    app.get<{ Params: { id: string }; Querystring: { embed?: string } }>(
+      '/dispatches/:id/download',
+      auth,
+      async (req, reply) => {
+        const embed = req.query.embed === '1' || req.query.embed === 'true';
+        const { filename, body } = await dispatches.download(req.tenantId, req.params.id, baseUrl(req), embed);
+        reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+        reply.type('application/zip');
+        return body;
+      },
+    );
 
     app.post<{ Body: Body }>('/dispatch-groups', auth, async (req, reply) => {
       reply.code(201);

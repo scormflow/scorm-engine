@@ -22,6 +22,7 @@ const PORTAL = { origin: 'https://acme.lms.example' };
 describe('dispatches', () => {
   let app: FastifyInstance;
   let db: MemoryDb;
+  let storage: MemoryStorage;
   let events: Array<{ type: string; data: Record<string, any> }>;
   let topicId: string;
   let lesson12: string;
@@ -35,7 +36,8 @@ describe('dispatches', () => {
       start: () => undefined,
       stop: async () => undefined,
     } as unknown as WebhookDispatcher;
-    app = await buildApp({ env: createTestEnv(), prisma: db.prisma, storage: new MemoryStorage(), webhooks });
+    storage = new MemoryStorage();
+    app = await buildApp({ env: createTestEnv(), prisma: db.prisma, storage, webhooks });
     await app.ready();
     for (const [id, scormVersion] of [
       ['course_12', 'SCORM_12'],
@@ -338,6 +340,77 @@ describe('dispatches', () => {
     const emptyChapter = await create(`/topics/${topicId}/chapters`, { title: 'Empty' });
     const empty = await create('/dispatches', { chapterId: emptyChapter.id });
     expect((await send('GET', `/dispatches/${empty.id}/download`)).json()).toMatchObject({ code: 'chapter_empty' });
+  });
+
+  it('embeds the current release of each course with ?embed=1, packaging a shared course once', async () => {
+    db.tables.courseVersions.push({
+      id: 'ver_12',
+      tenantId: TENANT,
+      courseId: 'course_12',
+      number: 2,
+      storageKey: 'courses/course_12/v2',
+      launchUrl: 'courses/course_12/v2/start.html',
+      files: [
+        { path: 'imsmanifest.xml', sizeBytes: 9, sha256: 'a' },
+        { path: 'start.html', sizeBytes: 6, sha256: 'b' },
+        { path: 'media/clip one.mp4', sizeBytes: 4, sha256: 'c' },
+      ],
+    });
+    db.tables.courses.find((c) => c.id === 'course_12')!.currentVersionId = 'ver_12';
+    storage.files.set('courses/course_12/v2/start.html', Buffer.from('<html>'));
+    storage.files.set('courses/course_12/v2/media/clip one.mp4', Buffer.from('mp4!'));
+
+    const chapter = await create(`/topics/${topicId}/chapters`, { title: 'Refresher' });
+    const first = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_12', title: 'Exits' })).id;
+    const second = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_12', title: 'Exits again' })).id;
+    const dispatch = await create('/dispatches', { chapterId: chapter.id });
+
+    const res = await send('GET', `/dispatches/${dispatch.id}/download?embed=1`);
+    expect(res.statusCode).toBe(200);
+    expect(await validateScormPackage(res.rawPayload)).toMatchObject({ valid: true, version: 'SCORM_1_2', errors: [] });
+    const zip = new AdmZip(res.rawPayload);
+    expect(zip.getEntries().map((e) => e.entryName)).toEqual([
+      'imsmanifest.xml',
+      'index.html',
+      'content/course_12/start.html',
+      'content/course_12/media/clip one.mp4',
+    ]);
+    expect(zip.readAsText('content/course_12/media/clip one.mp4')).toBe('mp4!');
+    expect(zip.readAsText('imsmanifest.xml')).toContain('<file href="content/course_12/start.html"/>');
+    const loader = zip.readAsText('index.html');
+    expect(loader).toContain(
+      `"content":{"${first}":"content/course_12/start.html","${second}":"content/course_12/start.html"}`,
+    );
+
+    // What the loader does with it: launch, then load the bridge hydrated for that attempt.
+    const started = (await launch(dispatch, 'u-1', PORTAL, second)).json();
+    const runtime = await app.inject({
+      method: 'GET',
+      url: `/api/v1/runtime.js?attemptId=${started.attemptId}&token=${encodeURIComponent(started.token)}`,
+    });
+    expect(runtime.statusCode).toBe(200);
+    expect(runtime.body).toContain(`"cmi.core.student_id":"${dispatch.id}:u-1"`);
+
+    const legacy = (await create(`/chapters/${chapter.id}/lessons`, { courseId: 'course_12b', title: 'Legacy' })).id;
+    const plain = await create('/dispatches', { lessonId: legacy });
+    const unrecorded = await send('GET', `/dispatches/${plain.id}/download?embed=true`);
+    expect(unrecorded.statusCode).toBe(409);
+    expect(unrecorded.json()).toMatchObject({ code: 'content_not_embeddable', details: { courseId: 'course_12b' } });
+
+    db.tables.courseVersions.push({
+      id: 'ver_12b',
+      tenantId: TENANT,
+      courseId: 'course_12b',
+      number: 1,
+      storageKey: 'courses/course_12b',
+      launchUrl: 'courses/course_12b/index.html',
+      files: [{ path: 'video.mp4', sizeBytes: 2 * 1024 ** 3, sha256: 'd' }],
+    });
+    db.tables.courses.find((c) => c.id === 'course_12b')!.currentVersionId = 'ver_12b';
+    expect((await send('GET', `/dispatches/${plain.id}/download?embed=1`)).json()).toMatchObject({
+      code: 'package_too_large',
+    });
+    expect((await send('GET', `/dispatches/${plain.id}/download`)).statusCode).toBe(200);
   });
 
   it('stops launches and runtime calls while disabled, and for good once revoked', async () => {

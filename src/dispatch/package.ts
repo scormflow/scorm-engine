@@ -9,6 +9,11 @@
  * and frames the engine's `/play` page. The player mirrors every commit back
  * to the loader, which replays it into the LMS so it sees the same status and
  * score the engine recorded.
+ *
+ * With embedded content the package also carries each lesson's course files.
+ * The loader then frames them from the package itself and serves their SCORM
+ * API with the engine's `runtime.js` bridge, passing every SetValue, Commit and
+ * Terminate on to the LMS as well.
  */
 
 export interface WrapperOptions {
@@ -21,6 +26,7 @@ export interface WrapperOptions {
   version: string;
   /** Set for a topic or chapter dispatch, whose SCOs launch the loader with `?lesson=<id>`. */
   chapters?: WrapperChapter[] | undefined;
+  content?: WrapperContent | undefined;
 }
 
 export interface WrapperChapter {
@@ -28,10 +34,17 @@ export interface WrapperChapter {
   lessons: Array<{ id: string; title: string }>;
 }
 
+export interface WrapperContent {
+  files: ZipFile[];
+  /** Package path each lesson launches, by lesson id. */
+  launch: Record<string, string>;
+}
+
 export function buildWrapperPackage(opts: WrapperOptions): Buffer {
   return storeZip([
     { path: 'imsmanifest.xml', data: Buffer.from(renderManifest(opts), 'utf8') },
     { path: 'index.html', data: Buffer.from(renderLoader(opts), 'utf8') },
+    ...(opts.content?.files ?? []),
   ]);
 }
 
@@ -62,6 +75,9 @@ ${chapter.lessons
 ${items}
     </organization>
   </organizations>`;
+  const files = ['index.html', ...(opts.content?.files.map((f) => f.path) ?? [])]
+    .map((path) => `      <file href="${escapeXml(path)}"/>`)
+    .join('\n');
 
   if (opts.version === 'SCORM_1_2') {
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -75,7 +91,7 @@ ${items}
 ${organizations}
   <resources>
     <resource identifier="res" type="webcontent" adlcp:scormtype="sco" href="index.html">
-      <file href="index.html"/>
+${files}
     </resource>
   </resources>
 </manifest>
@@ -92,7 +108,7 @@ ${organizations}
 ${organizations}
   <resources>
     <resource identifier="res" type="webcontent" adlcp:scormType="sco" href="index.html">
-      <file href="index.html"/>
+${files}
     </resource>
   </resources>
 </manifest>
@@ -106,6 +122,7 @@ function renderLoader(opts: WrapperOptions): string {
     apiBase: opts.apiBase.replace(/\/+$/, ''),
     title: opts.title,
     version: opts.version,
+    content: opts.content?.launch,
   }).replace(/</g, '\\u003c');
 
   return `<!doctype html>
@@ -159,6 +176,42 @@ function renderLoader(opts: WrapperOptions): string {
   var learnerName = lms[call.get](is2004 ? "cmi.learner_name" : "cmi.core.student_name");
   var lessonId = new URLSearchParams(window.location.search).get("lesson");
 
+  function show(frame, src) {
+    frame.src = src;
+    status.parentNode.removeChild(status);
+    document.body.appendChild(frame);
+  }
+
+  // Embedded content finds the engine's runtime bridge on this page; whatever
+  // the bridge accepts is passed on to the LMS too.
+  function runEmbedded(launch, frame) {
+    var script = document.createElement("script");
+    script.src = cfg.apiBase + "/runtime.js?attemptId=" + encodeURIComponent(launch.attemptId) +
+      "&token=" + encodeURIComponent(launch.token);
+    script.onload = function () {
+      var api = window[is2004 ? "API_1484_11" : "API"];
+      var set = api[call.set], commit = api[call.commit], terminate = api[call.finish];
+      api[call.set] = function (el, value) {
+        var result = set(el, value);
+        if (result === "true") lms[call.set](el, value);
+        return result;
+      };
+      api[call.commit] = function (param) {
+        var result = commit(param);
+        if (result === "true") lms[call.commit]("");
+        return result;
+      };
+      api[call.finish] = function (param) {
+        var result = terminate(param);
+        if (result === "true") finish();
+        return result;
+      };
+      show(frame, cfg.content[lessonId || Object.keys(cfg.content)[0]]);
+    };
+    script.onerror = function () { status.textContent = "The course runtime could not be loaded."; };
+    document.head.appendChild(script);
+  }
+
   fetch(cfg.apiBase + "/dispatches/" + encodeURIComponent(cfg.dispatchId) + "/launch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -177,6 +230,7 @@ function renderLoader(opts: WrapperOptions): string {
     var frame = document.createElement("iframe");
     frame.title = cfg.title;
     frame.allow = "autoplay; fullscreen; microphone; camera";
+    if (cfg.content) return runEmbedded(launch, frame);
     window.addEventListener("message", function (e) {
       var msg = e.data;
       if (e.source !== frame.contentWindow || !msg || msg.source !== "scormflow" || msg.type !== "commit") return;
@@ -186,9 +240,7 @@ function renderLoader(opts: WrapperOptions): string {
       if (msg.terminate) finish();
       else lms[call.commit]("");
     });
-    frame.src = launch.playUrl;
-    status.parentNode.removeChild(status);
-    document.body.appendChild(frame);
+    show(frame, launch.playUrl);
   }).catch(function (err) {
     status.textContent = err.message;
   });
@@ -203,9 +255,9 @@ function escapeXml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// A two-file package doesn't need compression or a zip dependency: entries are
-// stored as-is, with the CRC-32 the format requires.
-interface ZipFile {
+// The package doesn't need compression or a zip dependency: entries are stored
+// as-is, with the CRC-32 the format requires.
+export interface ZipFile {
   path: string;
   data: Buffer;
 }
