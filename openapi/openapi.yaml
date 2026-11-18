@@ -186,6 +186,14 @@ tags:
       commit back to the loader, which replays it into the LMS, so both record
       the same status and score.
 
+      Downloaded with `?embed=1`, the package also carries the content of each
+      lesson's course (its current release) under `content/<courseId>/`. The
+      loader then frames that content from the package and gives it the
+      engine's `runtime.js` bridge as its SCORM API, passing every accepted
+      SetValue, Commit and Terminate on to the LMS. Launches and tracking still
+      go through the engine, but a copy of the content leaves it: re-download
+      after publishing a new release of a course.
+
       Dispatched attempts are ordinary attempts tagged with the dispatch and
       the launching hostname (the portal). Learners are scoped to the dispatch
       (`<dispatchId>:<learnerId>`), and the dispatch itself is the access
@@ -1411,6 +1419,13 @@ paths:
       description: |
         The package's loader calls back to the host this request was made to,
         so download it through the engine's public URL.
+      parameters:
+        - name: embed
+          in: query
+          description: |
+            `1` to embed the lessons' course content in the package instead of
+            streaming it from the engine at launch.
+          schema: { type: string, enum: ['1', 'true'] }
       responses:
         '200':
           description: SCORM package to upload to the external LMS
@@ -1423,7 +1438,11 @@ paths:
             The dispatch is revoked (`dispatch_revoked`), or a topic or chapter
             dispatch's topic or chapter has no lessons (`topic_empty`,
             `chapter_empty`) or lessons of different SCORM versions
-            (`mixed_scorm_versions`, `details: { versions }`).
+            (`mixed_scorm_versions`, `details: { versions }`). With `embed`: a
+            course's release was recorded without a file list
+            (`content_not_embeddable`, `details: { courseId }`; publish a new
+            release of it), or the content exceeds 1 GiB or 65 000 files
+            (`package_too_large`, `details: { maxBytes, maxFiles }`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

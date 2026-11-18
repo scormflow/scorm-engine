@@ -383,6 +383,13 @@ curl -o fire-safety.zip $ENGINE/api/v1/dispatches/$DISPATCH/download -H "X-API-K
   learner's `avgCompletionPct` is averaged over the topic's courses.
 - `chapterId` dispatches a single chapter the same way, as one item with its
   lessons.
+- `download?embed=1` packs each lesson's course (its current release) into the
+  package for LMSs that can't frame the engine. The loader runs it from the
+  package on the engine's `runtime.js` bridge and passes every accepted
+  SetValue / Commit / Terminate on to the LMS. Launches and tracking still go
+  through the engine, but the content itself is out of its hands: re-download
+  after publishing a new release. Releases recorded without a file list get
+  `409 content_not_embeddable`, content over 1 GiB `409 package_too_large`.
 - `PATCH` with `enabled: false`, an `expiresAt` in the past or `DELETE` stops new
   launches and the runtime calls of attempts in progress (`403
   dispatch_inactive`). `rotateKey: true` invalidates every package downloaded
@@ -823,6 +830,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Dispatch of a topic (one SCO per lesson)
 - [x] Dispatch groups for topics
 - [x] Dispatch groups for chapters
+- [x] Dispatch packages with the content embedded (`?embed=1`)
 
 ### Phase 3 — Category-defining
 - [x] AI analytics layer with BYO provider + key (OpenAI / Anthropic / Gemini / Mistral / Ollama / OpenAI-compatible)
