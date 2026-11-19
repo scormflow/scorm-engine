@@ -113,6 +113,26 @@ describe('package exams', () => {
     expect(progress).toMatchObject({ completed: true, finalExam: { examId: exam.id, passed: true, score: null } });
   });
 
+  it('emits quiz.failed when a chapter quiz package fails', async () => {
+    const quiz = await create('/exams', {
+      scope: 'chapter',
+      parentId: chapterId,
+      title: 'Quiz',
+      courseId: 'exam_12',
+      passingScore: 80,
+      accessTier: 'free',
+    });
+
+    const failed = await takePackage('exam_12', { 'cmi.core.lesson_status': 'failed', 'cmi.core.score.raw': '40' });
+    await takePackage('exam_12', { 'cmi.core.lesson_status': 'passed', 'cmi.core.score.raw': '90' });
+    expect(events.filter((e) => e.type === 'quiz.failed')).toEqual([
+      {
+        type: 'quiz.failed',
+        data: expect.objectContaining({ examId: quiz.id, scope: 'chapter', chapterId, attemptId: failed, score: 40 }),
+      },
+    ]);
+  });
+
   it('gates launches of a paid package exam and stops them after maxAttempts', async () => {
     const exam = await finalExam('exam_2004', { maxAttempts: 1 });
 

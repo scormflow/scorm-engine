@@ -183,7 +183,7 @@ export function createExamService(deps: ExamDeps) {
     });
 
     const view = toAttemptView(attempt);
-    deps.events?.emit(exam.tenantId, outcome.passed ? 'exam.passed' : 'exam.failed', {
+    const data = {
       examAttemptId: view.id,
       examId: exam.id,
       scope: exam.chapterId ? 'chapter' : 'topic',
@@ -196,7 +196,9 @@ export function createExamService(deps: ExamDeps) {
       passingScore: exam.passingScore,
       passed: outcome.passed,
       submittedAt: view.submittedAt,
-    });
+    };
+    deps.events?.emit(exam.tenantId, outcome.passed ? 'exam.passed' : 'exam.failed', data);
+    if (!outcome.passed && exam.chapterId) deps.events?.emit(exam.tenantId, 'quiz.failed', data);
     if (outcome.passed) await deps.completions?.afterExamPassed(exam.tenantId, exam.topicId, learnerId, view.id);
     return view;
   }

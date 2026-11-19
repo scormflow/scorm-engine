@@ -104,6 +104,12 @@ describe('exams', () => {
       chapterId,
       passingScore: 75,
     });
+    expect(events.filter((e) => e.type === 'quiz.failed')).toEqual([
+      {
+        type: 'quiz.failed',
+        data: expect.objectContaining({ examId: quiz.id, scope: 'chapter', chapterId, number: 1, score: 25 }),
+      },
+    ]);
 
     const history = (await send('GET', `/exams/${quiz.id}/attempts?learnerId=learner-1`)).json();
     expect(history.data.map((a: any) => a.number)).toEqual([2, 1]);
@@ -127,6 +133,9 @@ describe('exams', () => {
 
     await create('/entitlements', { learnerId: 'learner-1', topicId, source: 'stripe' });
     expect((await submit(exam.id, { q1: 'need' })).statusCode).toBe(201);
+    // A failed final exam is not a quiz.
+    expect(events.map((e) => e.type)).toContain('exam.failed');
+    expect(events.map((e) => e.type)).not.toContain('quiz.failed');
   });
 
   it('stops accepting submissions after maxAttempts', async () => {

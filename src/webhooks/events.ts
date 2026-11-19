@@ -30,9 +30,10 @@ export const WEBHOOK_EVENT_TYPES = [
   // Entitlements
   'entitlement.granted',
   'entitlement.revoked',
-  // Exams
+  // Exams; quiz.failed also fires alongside exam.failed for a chapter quiz
   'exam.passed',
   'exam.failed',
+  'quiz.failed',
   // SCORM dispatch: a lesson re-exported to a third-party LMS
   'dispatch.created',
   'dispatch.launched',
