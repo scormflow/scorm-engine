@@ -479,7 +479,8 @@ Events: `attempt.started`, `attempt.suspended`, `attempt.terminated`, `course.co
 the transition, not on every commit); `objective.mastered` (a SCORM objective's
 success status first becomes `passed`, matched by objective id);
 `certificate.issued`, `certificate.revoked`, `certificate.reissued`; `entitlement.granted`, `entitlement.revoked`;
-`exam.passed`, `exam.failed` (each graded submission or finished package exam attempt); `lesson.completed`,
+`exam.passed`, `exam.failed` (each graded submission or finished package exam attempt); `quiz.failed`
+(sent with `exam.failed` when the exam is a chapter quiz); `lesson.completed`,
 `chapter.completed`, `topic.completed` (once per learner); `dispatch.created`, `dispatch.launched`
 (every launch from the external LMS, with `portal` and `resumed`), `dispatch.completed` (a dispatched
 attempt first completes without failing), `dispatch.revoked`; `course.version.published`,
@@ -822,7 +823,7 @@ Checkboxes reflect the actual state of `main`.
 - [ ] `certificatePlugin()` — certificates are still built in, toggled by `CERTIFICATES_ENABLED`
 - [x] Course hierarchy: Topic → Chapter → Lesson authoring with ordering and access tiers
 - [x] Entitlements + paid-lesson gating (`403 locked`, learner outline)
-- [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed`)
+- [x] Chapter quizzes and final exams, graded by the engine (`exam.passed` / `exam.failed` / `quiz.failed`)
 - [x] Topic completion (lessons + exams), `lesson/chapter/topic.completed` and the topic certificate
 - [x] Exams delivered as their own SCORM package
 - [x] SCORM dispatch of a lesson to external LMSs (thin package, keyed launches, revoke / rotate / limits)

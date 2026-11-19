@@ -164,7 +164,8 @@ tags:
       percentage of points earned, and an attempt passes at `passingScore` or
       above. Exams are `paid` by default, so submitting needs an active
       entitlement for the topic (`403 locked`). Each submission emits
-      `exam.passed` or `exam.failed`.
+      `exam.passed` or `exam.failed`; a failed chapter quiz also emits
+      `quiz.failed`.
 
       An exam created with a `courseId` is delivered as that SCORM package
       instead: it has no questions, learners take it by starting an attempt on
@@ -1729,7 +1730,7 @@ paths:
     post:
       tags: [Exams]
       summary: Submit answers and get them graded
-      description: Emits `exam.passed` or `exam.failed`.
+      description: Emits `exam.passed` or `exam.failed`, plus `quiz.failed` for a failed chapter quiz.
       requestBody:
         required: true
         content:
@@ -5592,6 +5593,7 @@ components:
         - entitlement.revoked
         - exam.passed
         - exam.failed
+        - quiz.failed
         - dispatch.created
         - dispatch.launched
         - dispatch.completed
