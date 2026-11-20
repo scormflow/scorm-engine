@@ -3597,8 +3597,8 @@ paths:
       tags: [AI]
       summary: Generate insights, a summary or recommendations
       description: |
-        Builds an aggregate view of the most recent attempts (one course, or
-        the whole tenant) — outcome rates, where unfinished attempts stopped,
+        Builds an aggregate view of the most recent attempts (one course, the
+        courses of one topic, or the whole tenant) — outcome rates, where unfinished attempts stopped,
         most-failed objectives, most-missed questions — and asks the
         configured model about it. Uses the `kind`'s own config, else `default`.
       requestBody:
@@ -3615,7 +3615,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404':
-          description: No config for this kind (`ai_not_configured`) or unknown course (`course_not_found`)
+          description: No config for this kind (`ai_not_configured`), unknown course (`course_not_found`) or unknown topic (`topic_not_found`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6121,6 +6121,11 @@ components:
         courseId:
           type: string
           description: Limit the analysis to one course; omit for the whole tenant.
+        topicId:
+          type: string
+          description: |
+            Limit the analysis to the courses of one topic's lessons, ranked
+            by completion. Not allowed together with `courseId`.
         question:
           type: string
           maxLength: 500
@@ -6128,12 +6133,13 @@ components:
 
     AiInsight:
       type: object
-      required: [id, kind, scope, courseId, feature, provider, model, text, usage, redactions, sample, generatedAt]
+      required: [id, kind, scope, courseId, topicId, feature, provider, model, text, usage, redactions, sample, generatedAt]
       properties:
         id: { type: string, description: The call log entry for this answer. }
         kind: { $ref: '#/components/schemas/AiInsightKind' }
-        scope: { type: string, enum: [course, tenant] }
+        scope: { type: string, enum: [course, topic, tenant] }
         courseId: { type: [string, 'null'] }
+        topicId: { type: [string, 'null'] }
         feature: { $ref: '#/components/schemas/AiFeature' }
         provider: { $ref: '#/components/schemas/AiProvider' }
         model: { type: string }

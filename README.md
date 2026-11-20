@@ -190,7 +190,7 @@ GET    /api/v1/ai/providers                   AI provider configs (keys never re
 PUT    /api/v1/ai/providers/:feature          Set provider/model/key for default|insights|summary|recommendations
 DELETE /api/v1/ai/providers/:feature          Remove a config
 POST   /api/v1/ai/providers/test              Check a provider + key without storing it
-POST   /api/v1/ai/insights                    Insights / summary / recommendations (course or tenant)
+POST   /api/v1/ai/insights                    Insights / summary / recommendations (course, topic or tenant)
 GET    /api/v1/ai/usage                       This month's tokens, cost and cap status per config
 GET    /api/v1/ai/calls                       AI call audit log (`?format=csv` to export)
 ```
@@ -630,6 +630,9 @@ curl -X POST $ENGINE/api/v1/ai/insights -H "X-API-Key: $KEY" \
   the session-replay **journey** of the latest 100 attempts: share of attempts
   reaching each location in course order, dwell, interactions, drop-offs, and
   the steepest falls in reach (*"reach falls 50% after slide-08"*).
+- **Cohorts.** Pass `topicId` instead of `courseId` to ask about one topic's
+  learners: the same aggregates over its lessons' courses, plus those courses
+  ranked by completion. Omit both for the whole tenant.
 - **PII redaction.** Emails, card numbers, SSNs, IPs and phone numbers in the
   prompt (course text, typed answers, your question) become `[EMAIL]` etc.
   before it leaves. Turn it off per config (`redactPii: false`) for local models.
