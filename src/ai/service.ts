@@ -91,14 +91,16 @@ export interface AiConfigView {
 export interface GenerateInput {
   kind: InsightKind;
   courseId?: string | undefined;
+  topicId?: string | undefined;
   question?: string | undefined;
 }
 
 export interface InsightResult {
   id: string;
   kind: InsightKind;
-  scope: 'course' | 'tenant';
+  scope: 'course' | 'topic' | 'tenant';
   courseId: string | null;
+  topicId: string | null;
   feature: AiFeature;
   provider: AiProviderId;
   model: string;
@@ -307,7 +309,10 @@ export class AiService {
       this.prisma,
       tenantId,
       input.courseId,
-      this.options.heatmap ? { heatmap: this.options.heatmap } : {},
+      {
+        ...(this.options.heatmap ? { heatmap: this.options.heatmap } : {}),
+        ...(input.topicId ? { topicId: input.topicId } : {}),
+      },
     );
     let { system, prompt } = buildPrompt(input.kind, context, question || undefined);
     let redaction = { count: 0, counts: {} as Partial<Record<PiiKind, number>> };
@@ -373,6 +378,7 @@ export class AiService {
       kind: input.kind,
       scope: context.scope,
       courseId: input.courseId ?? null,
+      topicId: input.topicId ?? null,
       feature: config.feature as AiFeature,
       provider: config.provider as AiProviderId,
       model: completion.model,

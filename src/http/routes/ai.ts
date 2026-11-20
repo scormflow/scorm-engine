@@ -47,7 +47,7 @@ export function aiRoutes(deps: AiRouteDeps): FastifyPluginAsync {
         return reply.code(err.status).send({ code: err.code, message: err.message });
       }
       if (err instanceof InsightContextError) {
-        return reply.code(404).send({ code: 'course_not_found', message: err.message });
+        return reply.code(404).send({ code: err.code, message: err.message });
       }
       if (err instanceof KeyVaultError) {
         req.log.error({ err }, 'AI key decryption failed');
@@ -82,7 +82,7 @@ export function aiRoutes(deps: AiRouteDeps): FastifyPluginAsync {
       return reply.code(204).send();
     });
 
-    app.post<{ Body: { kind?: unknown; courseId?: unknown; question?: unknown } }>(
+    app.post<{ Body: { kind?: unknown; courseId?: unknown; topicId?: unknown; question?: unknown } }>(
       '/insights',
       auth,
       async (req, reply) => {
@@ -96,12 +96,19 @@ export function aiRoutes(deps: AiRouteDeps): FastifyPluginAsync {
         if (body.courseId !== undefined && (typeof body.courseId !== 'string' || body.courseId === '')) {
           return reply.code(400).send({ code: 'invalid_request', message: 'courseId must be a non-empty string' });
         }
+        if (body.topicId !== undefined && (typeof body.topicId !== 'string' || body.topicId === '')) {
+          return reply.code(400).send({ code: 'invalid_request', message: 'topicId must be a non-empty string' });
+        }
+        if (body.courseId !== undefined && body.topicId !== undefined) {
+          return reply.code(400).send({ code: 'invalid_request', message: 'pass courseId or topicId, not both' });
+        }
         if (body.question !== undefined && typeof body.question !== 'string') {
           return reply.code(400).send({ code: 'invalid_request', message: 'question must be a string' });
         }
         return ai.generate(req.tenantId, {
           kind,
           courseId: body.courseId as string | undefined,
+          topicId: body.topicId as string | undefined,
           question: body.question as string | undefined,
         });
       },

@@ -4,7 +4,8 @@ import type { CourseHeatmap } from '../replay/heatmap.js';
 /**
  * The learning data an AI insight is grounded in.
  *
- * Built from the most recent attempts (course-scoped or tenant-wide) and
+ * Built from the most recent attempts (course-scoped, topic-scoped or
+ * tenant-wide) and
  * reduced to aggregates: outcome rates, where unfinished attempts stopped,
  * the objectives learners fail and the questions they get wrong. For a single
  * course it also carries the learner journey from session replay — how many
@@ -50,8 +51,9 @@ export interface InsightJourney {
 }
 
 export interface InsightContext {
-  scope: 'course' | 'tenant';
+  scope: 'course' | 'topic' | 'tenant';
   course?: { id: string; title: string; description: string | null; scormVersion: string; masteryScore: number | null };
+  topic?: { id: string; title: string; description: string | null };
   sample: { attempts: number; truncated: boolean; from: string | null; to: string | null };
   outcomes: {
     completed: number;
@@ -79,7 +81,7 @@ export interface InsightContext {
     correctRate: number;
     commonWrongResponses: string[];
   }>;
-  /** Tenant scope only: per-course outcomes, lowest completion first. */
+  /** Tenant and topic scope: per-course outcomes, lowest completion first. */
   courses?: Array<{ id: string; title: string; attempts: number; completionRate: number; passRate: number | null }>;
   /** Course scope only, when a heatmap source is available and attempts visited locations. */
   journey?: InsightJourney;
@@ -88,6 +90,8 @@ export interface InsightContext {
 export interface InsightContextOptions {
   /** Adds the session-replay journey to course-scoped contexts. */
   heatmap?: HeatmapLoader;
+  /** Without a course, narrows the context to the courses of this topic's lessons. */
+  topicId?: string;
 }
 
 interface AttemptRow {
@@ -110,7 +114,10 @@ interface AttemptRow {
 }
 
 export class InsightContextError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code: 'course_not_found' | 'topic_not_found' = 'course_not_found',
+  ) {
     super(message);
     this.name = 'InsightContextError';
   }
@@ -132,8 +139,29 @@ export async function buildInsightContext(
     course = { ...row, description: clip(row.description) };
   }
 
+  let topic: InsightContext['topic'];
+  let topicCourseIds: string[] | undefined;
+  if (!courseId && options.topicId) {
+    const row = await prisma.topic.findFirst({
+      where: { id: options.topicId, tenantId },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        chapters: { select: { lessons: { select: { courseId: true } } } },
+      },
+    });
+    if (!row) throw new InsightContextError('Topic not found', 'topic_not_found');
+    topic = { id: row.id, title: clip(row.title)!, description: clip(row.description) };
+    topicCourseIds = [...new Set(row.chapters.flatMap((c) => c.lessons.map((l) => l.courseId)))];
+  }
+
   const attempts = (await prisma.attempt.findMany({
-    where: courseId ? { tenantId, courseId } : { tenantId },
+    where: courseId
+      ? { tenantId, courseId }
+      : topicCourseIds
+        ? { tenantId, courseId: { in: topicCourseIds } }
+        : { tenantId },
     orderBy: { startedAt: 'desc' },
     take: CONTEXT_ATTEMPT_LIMIT + 1,
     select: {
@@ -157,8 +185,9 @@ export async function buildInsightContext(
   const dates = sample.map((a) => new Date(a.startedAt).getTime()).sort((a, b) => a - b);
 
   const context: InsightContext = {
-    scope: courseId ? 'course' : 'tenant',
+    scope: courseId ? 'course' : topic ? 'topic' : 'tenant',
     ...(course ? { course } : {}),
+    ...(topic ? { topic } : {}),
     sample: {
       attempts: sample.length,
       truncated,

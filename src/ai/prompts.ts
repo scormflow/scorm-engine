@@ -14,6 +14,7 @@ const SYSTEM = [
   'Ground every statement in that data and quote the numbers behind it; rates are fractions from 0 to 1, present them as percentages.',
   'If the sample is too small to support a conclusion (fewer than about 10 attempts), say so instead of guessing.',
   'When a "journey" is present it lists course locations in order with the share of attempts that reached each one; "steepestDrops" are the biggest falls in reach between consecutive locations — use them to say where learners leave (e.g. "reach falls 43% after slide 8").',
+  'When a "topic" is present the data covers the courses of that topic’s lessons, and "courses" ranks them by completion — compare them and name the weakest.',
   'Never invent learners, courses, objectives or questions that are not in the data.',
   'Placeholders such as [EMAIL] or [PHONE] mark redacted personal data; do not try to reconstruct it.',
   'Answer in concise Markdown.',

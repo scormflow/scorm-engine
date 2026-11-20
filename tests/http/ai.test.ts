@@ -312,6 +312,57 @@ describe('AI analytics routes', () => {
     expect(calls[0]!.body.messages[0].content).not.toContain('"journey"');
   });
 
+  it('generates a topic insight over the courses of its lessons only', async () => {
+    await start();
+    seedCourse();
+    const course = (id: string, title: string) =>
+      db.tables.courses.push({ id, tenantId: TENANT, title, description: null, scormVersion: 'SCORM_12', masteryScore: null });
+    course('course_2', 'Password Hygiene');
+    course('course_3', 'Forklift Safety');
+    const attempt = (id: string, courseId: string) =>
+      db.tables.attempts.push({
+        ...db.tables.attempts[0]!,
+        id,
+        courseId,
+        status: 'COMPLETED',
+        completionStatus: 'COMPLETED',
+        successStatus: 'PASSED',
+        startedAt: new Date(Date.UTC(2026, 9, 20)),
+      });
+    attempt('att_pw', 'course_2');
+    attempt('att_fork', 'course_3');
+    db.tables.topics.push({ id: 'topic_1', tenantId: TENANT, slug: 'security', title: 'Security Basics', description: null });
+    db.tables.chapters.push({ id: 'ch_1', tenantId: TENANT, topicId: 'topic_1', title: 'Week 1', position: 0 });
+    for (const [i, courseId] of ['course_1', 'course_2', 'course_1'].entries()) {
+      db.tables.lessons.push({ id: `les_${i}`, tenantId: TENANT, chapterId: 'ch_1', courseId, title: `L${i}`, position: i });
+    }
+    await put('default', { provider: 'anthropic', model: 'claude-test', apiKey: PROVIDER_KEY });
+
+    const res = await insight({ kind: 'summary', topicId: 'topic_1' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ scope: 'topic', topicId: 'topic_1', courseId: null, sample: { attempts: 5 } });
+    const data = JSON.parse(/```json\n([\s\S]*)\n```/.exec(calls[0]!.body.messages[0].content)![1]!);
+    expect(data.topic).toEqual({ id: 'topic_1', title: 'Security Basics', description: null });
+    expect(data.courses).toEqual([
+      { id: 'course_1', title: 'Security Awareness', attempts: 4, completionRate: 0.5, passRate: 0.5 },
+      { id: 'course_2', title: 'Password Hygiene', attempts: 1, completionRate: 1, passRate: 1 },
+    ]);
+    expect(data.journey).toBeUndefined();
+  });
+
+  it('rejects courseId with topicId and answers 404 for an unknown topic', async () => {
+    await start();
+    await put('default', { provider: 'anthropic', model: 'claude-test', apiKey: PROVIDER_KEY });
+    const both = await insight({ courseId: 'course_1', topicId: 'topic_1' });
+    expect(both.statusCode).toBe(400);
+    expect(both.json().message).toBe('pass courseId or topicId, not both');
+    expect((await insight({ topicId: '' })).statusCode).toBe(400);
+    const missing = await insight({ topicId: 'missing' });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().code).toBe('topic_not_found');
+    expect(calls).toHaveLength(0);
+  });
+
   it('sends the prompt unredacted when the tenant turns redaction off', async () => {
     await start();
     seedCourse();
