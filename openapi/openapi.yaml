@@ -62,6 +62,11 @@ tags:
     description: SCORM runtime API — called by the in-browser player bridge.
   - name: Analytics
     description: Aggregated progress and performance data.
+  - name: Exports
+    description: |
+      Learning records as flat NDJSON / CSV tables for a data warehouse
+      (BigQuery, Snowflake, Redshift). Paged by id; `since` returns only rows
+      created or changed after a time, for incremental loads.
   - name: LRS
     description: |
       Built-in Learning Record Store implementing the xAPI 1.0.3 Statement,
@@ -2151,6 +2156,79 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ─────────────────────────────────────────────────────────────────────────
+  # Exports
+  # ─────────────────────────────────────────────────────────────────────────
+  /exports:
+    get:
+      tags: [Exports]
+      summary: Exportable datasets and their columns
+      responses:
+        '200':
+          description: Datasets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ExportDatasetInfo' }
+
+  /exports/{dataset}:
+    parameters:
+      - name: dataset
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ExportDataset' }
+    get:
+      tags: [Exports]
+      summary: One page of a dataset as NDJSON or CSV
+      description: |
+        Rows are ordered by id. Learner ids are external ids and SCO ids are
+        manifest identifiers. Follow `X-Next-Cursor` as `cursor` until it is
+        empty. Attempts count as changed when started, committed or finished;
+        interactions when recorded; certificates when issued, re-issued or
+        revoked.
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [ndjson, csv], default: ndjson }
+        - name: since
+          in: query
+          description: Only rows created or changed at or after this time.
+          schema: { type: string, format: date-time }
+        - name: cursor
+          in: query
+          description: The previous page's `X-Next-Cursor`.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 1000 }
+      responses:
+        '200':
+          description: One NDJSON object or CSV row per record (CSV starts with a header row; nulls are empty cells).
+          headers:
+            X-Next-Cursor:
+              description: Cursor for the next page; empty on the last page.
+              schema: { type: string }
+            Content-Disposition:
+              description: '`attachment; filename="<dataset>.<format>"`'
+              schema: { type: string }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`dataset_not_found`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ─────────────────────────────────────────────────────────────────────────
   # LRS — xAPI 1.0.3
   # ─────────────────────────────────────────────────────────────────────────
   /xapi/about:
@@ -3923,6 +4001,28 @@ components:
           type: string
           nullable: true
         hasMore: { type: boolean }
+
+    ExportDataset:
+      type: string
+      enum: [attempts, interactions, certificates]
+
+    ExportDatasetInfo:
+      type: object
+      required: [dataset, columns]
+      properties:
+        dataset: { $ref: '#/components/schemas/ExportDataset' }
+        columns:
+          type: array
+          description: Row keys / CSV header, in order.
+          items:
+            type: object
+            required: [name, type]
+            properties:
+              name: { type: string }
+              type:
+                type: string
+                enum: [string, integer, number, timestamp]
+                description: '`timestamp` values are ISO 8601 UTC strings.'
 
     ScormVersion:
       type: string

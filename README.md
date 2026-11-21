@@ -126,6 +126,9 @@ GET    /api/v1/analytics/learners/:id
 GET    /api/v1/analytics/dispatches/:id       One portal: users, avg completion %, certificates
 GET    /api/v1/analytics/dispatch-groups/:id  Totals + per-portal leaderboard across a group
 
+GET    /api/v1/exports                        Exportable datasets and their columns
+GET    /api/v1/exports/:dataset               attempts / interactions / certificates as NDJSON or CSV (?since&cursor&limit)
+
 GET    /api/v1/xapi/about                     LRS version discovery (unauthenticated)
 POST   /api/v1/xapi/statements                Store one statement or a batch
 PUT    /api/v1/xapi/statements?statementId=   Store a statement under a known id
@@ -699,6 +702,25 @@ the moment the location changes, and media playback inside engine-hosted
 Timelines are rebuilt on read; nothing is precomputed. Turn capture off with
 `REPLAY_CAPTURE_ENABLED=false`.
 
+### Warehouse export
+
+`GET /exports/:dataset` returns `attempts`, `interactions` or `certificates`
+as flat rows — NDJSON by default, CSV with `?format=csv` — ready for
+`bq load`, Snowflake `COPY INTO` or Redshift `COPY`. `GET /exports` lists each
+dataset's columns and types so the warehouse table can be created up front.
+Learner ids are your external ids, SCO ids the manifest identifiers.
+
+Rows come back in id order, up to `?limit` (default 1000, at most 10000) per
+page; follow the `X-Next-Cursor` header as `?cursor=` until it is empty. For
+incremental loads pass `?since=<ISO time>` — the start of your previous run —
+to get only rows created or changed after it (attempts by start, commit or
+finish time, certificates by issue or revocation time), and upsert on `id`.
+
+```bash
+curl -H "X-API-Key: $KEY" "$ENGINE/api/v1/exports/attempts?since=2026-11-20T00:00:00Z" > attempts.ndjson
+bq load --source_format=NEWLINE_DELIMITED_JSON lms.attempts attempts.ndjson
+```
+
 ---
 
 ## Architecture
@@ -845,7 +867,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
 - [ ] Compliance dashboards (audit log, attestation, certification expiry)
-- [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet)
+- [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet) — incremental NDJSON / CSV pull export done; push to S3 / Parquet not yet
 
 ---
 
