@@ -14,6 +14,7 @@ import { registerRoutes } from './routes/index.js';
 import { coursesRoutes } from './routes/courses.js';
 import { attemptsRoutes } from './routes/attempts.js';
 import { analyticsRoutes } from './routes/analytics.js';
+import { exportRoutes } from './routes/exports.js';
 import { contentRoutes } from './routes/content.js';
 import { embedRoutes } from './routes/embed.js';
 import { xapiRoutes } from './routes/xapi.js';
@@ -187,6 +188,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (certificates) await api.register(certificateRoutes({ certificates, completions }));
       await api.register(replayRoutes({ replay }));
       await api.register(analyticsRoutes({ prisma }), { prefix: '/analytics' });
+      await api.register(exportRoutes({ prisma }), { prefix: '/exports' });
       if (ai) await api.register(aiRoutes({ ai }), { prefix: '/ai' });
       await api.register(embedRoutes({ prisma, env }));
       await api.register(xapiRoutes({ prisma, storage, env, events }), { prefix: '/xapi' });
