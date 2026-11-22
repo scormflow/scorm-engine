@@ -16,14 +16,14 @@ function matches(row: Row, where: Row): boolean {
   });
 }
 
-function exportsPrisma(tables: { attempts?: Row[]; interactions?: Row[]; certificates?: Row[] }) {
+function exportsPrisma(tables: { attempts?: Row[]; interactions?: Row[]; certificates?: Row[]; statements?: Row[] }) {
   const calls: any[] = [];
-  const table = (rows: Row[] = []) => ({
+  const table = (rows: Row[] = [], key = 'id') => ({
     findMany: async (args: any) => {
       calls.push(args);
       return rows
         .filter((r) => matches(r, args.where))
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .sort((a, b) => (a[key] < b[key] ? -1 : 1))
         .slice(0, args.take);
     },
   });
@@ -31,6 +31,7 @@ function exportsPrisma(tables: { attempts?: Row[]; interactions?: Row[]; certifi
     attempt: table(tables.attempts),
     interaction: table(tables.interactions),
     certificate: table(tables.certificates),
+    xapiStatement: table(tables.statements, 'statementId'),
   } as unknown as PrismaClient;
   return { prisma, calls };
 }
@@ -201,6 +202,64 @@ describe('exportDataset', () => {
       revokedAt: '2026-11-15T00:00:00.000Z',
       revokedReason: 'duplicate',
     });
+  });
+
+  it('exports xAPI statements keyed by statement id, stored after since, with the raw statement', async () => {
+    const statement = (statementId: string, over: Row = {}): Row => ({
+      tenantId: 't1',
+      statementId,
+      actorIfi: 'mbox:mailto:ada@example.com',
+      verbId: 'http://adlnet.gov/expapi/verbs/passed',
+      objectType: 'Activity',
+      objectId: 'https://example.com/course',
+      registration: null,
+      voidsStatementId: null,
+      statement: { id: statementId, result: { score: { scaled: 0.8 } } },
+      timestamp: new Date('2026-11-01T00:00:00Z'),
+      stored: new Date('2026-11-12T00:00:00Z'),
+      ...over,
+    });
+    const { prisma } = exportsPrisma({
+      statements: [
+        statement('s3', {
+          verbId: 'http://adlnet.gov/expapi/verbs/voided',
+          objectType: 'StatementRef',
+          objectId: 's1',
+          voidsStatementId: 's1',
+          statement: { id: 's3' },
+        }),
+        statement('s1'),
+        statement('s2', { stored: new Date('2026-11-01T00:00:00Z') }),
+        statement('s4', { tenantId: 't2' }),
+      ],
+    });
+    const page = await exportDataset('t1', 'statements', prisma, {
+      since: new Date('2026-11-10T00:00:00Z'),
+      limit: 1,
+    });
+    expect(page.rows).toEqual([
+      {
+        id: 's1',
+        actor: 'mbox:mailto:ada@example.com',
+        verbId: 'http://adlnet.gov/expapi/verbs/passed',
+        objectType: 'Activity',
+        objectId: 'https://example.com/course',
+        registration: null,
+        voidsStatementId: null,
+        scoreScaled: 0.8,
+        timestamp: '2026-11-01T00:00:00.000Z',
+        stored: '2026-11-12T00:00:00.000Z',
+        statement: '{"id":"s1","result":{"score":{"scaled":0.8}}}',
+      },
+    ]);
+    expect(page.nextCursor).toBe('s1');
+
+    const next = await exportDataset('t1', 'statements', prisma, {
+      since: new Date('2026-11-10T00:00:00Z'),
+      cursor: 's1',
+    });
+    expect(next.rows).toMatchObject([{ id: 's3', voidsStatementId: 's1', scoreScaled: null }]);
+    expect(next.nextCursor).toBeNull();
   });
 });
 

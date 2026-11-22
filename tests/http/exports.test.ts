@@ -39,6 +39,24 @@ function exportsPrisma() {
         return attempts.filter((a) => !args.where.id || a.id > args.where.id.gt).slice(0, args.take);
       },
     },
+    xapiStatement: {
+      findMany: async (args: any) => {
+        calls.push(args);
+        return [
+          {
+            tenantId: TENANT,
+            statementId: 's1',
+            actorIfi: 'mbox:mailto:ada@example.com',
+            verbId: 'http://adlnet.gov/expapi/verbs/completed',
+            objectType: 'Activity',
+            objectId: 'https://example.com/course',
+            statement: { id: 's1', verb: { id: 'http://adlnet.gov/expapi/verbs/completed' } },
+            timestamp: new Date('2026-11-01T00:00:00Z'),
+            stored: new Date('2026-11-01T00:00:01Z'),
+          },
+        ];
+      },
+    },
   } as unknown as PrismaClient;
   return { client, calls };
 }
@@ -68,7 +86,7 @@ describe('export routes', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/exports', headers: auth });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.data.map((d: any) => d.dataset)).toEqual(['attempts', 'interactions', 'certificates']);
+    expect(body.data.map((d: any) => d.dataset)).toEqual(['attempts', 'interactions', 'certificates', 'statements']);
     expect(body.data[0].columns).toContainEqual({ name: 'startedAt', type: 'timestamp' });
   });
 
@@ -99,6 +117,23 @@ describe('export routes', () => {
     expect(header!.startsWith('id,courseId,scoId,learnerId,')).toBe(true);
     expect(first).toContain(',-0.25,');
     expect(calls[0].where.OR[0].startedAt.gte).toEqual(new Date('2026-11-01T00:00:00Z'));
+  });
+
+  it('exports xAPI statements as CSV with the statement JSON quoted in one cell', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/exports/statements?format=csv&since=2026-11-01T00:00:00Z',
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-disposition']).toBe('attachment; filename="statements.csv"');
+    const [header, first] = res.body.split('\n');
+    expect(header).toBe('id,actor,verbId,objectType,objectId,registration,voidsStatementId,scoreScaled,timestamp,stored,statement');
+    expect(first).toBe(
+      's1,mbox:mailto:ada@example.com,http://adlnet.gov/expapi/verbs/completed,Activity,https://example.com/course,,,,' +
+        '2026-11-01T00:00:00.000Z,2026-11-01T00:00:01.000Z,"{""id"":""s1"",""verb"":{""id"":""http://adlnet.gov/expapi/verbs/completed""}}"',
+    );
+    expect(calls[0].where).toEqual({ tenantId: TENANT, stored: { gte: new Date('2026-11-01T00:00:00Z') } });
   });
 
   it('404s an unknown dataset', async () => {

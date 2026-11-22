@@ -8,7 +8,7 @@
  */
 import type { PrismaClient } from '../db/client.js';
 
-export const EXPORT_DATASETS = ['attempts', 'interactions', 'certificates'] as const;
+export const EXPORT_DATASETS = ['attempts', 'interactions', 'certificates', 'statements'] as const;
 export type ExportDataset = (typeof EXPORT_DATASETS)[number];
 
 export const DEFAULT_EXPORT_LIMIT = 1000;
@@ -97,6 +97,19 @@ export const EXPORT_COLUMNS: Record<ExportDataset, ExportColumn[]> = {
     col('revokedAt', 'timestamp'),
     col('revokedReason', 'string'),
   ],
+  statements: [
+    col('id', 'string'),
+    col('actor', 'string'),
+    col('verbId', 'string'),
+    col('objectType', 'string'),
+    col('objectId', 'string'),
+    col('registration', 'string'),
+    col('voidsStatementId', 'string'),
+    col('scoreScaled', 'number'),
+    col('timestamp', 'timestamp'),
+    col('stored', 'timestamp'),
+    col('statement', 'string'),
+  ],
 };
 
 export function isExportDataset(value: string): value is ExportDataset {
@@ -177,6 +190,31 @@ export async function exportDataset(
       weighting: i.weighting ?? null,
       latencySeconds: i.latencySeconds ?? null,
       timestamp: iso(i.timestamp),
+    }));
+  } else if (dataset === 'statements') {
+    // Statements are immutable; voiding one stores a new statement that names it
+    // in voidsStatementId, so `stored` is the only change time.
+    const found = (await prisma.xapiStatement.findMany({
+      orderBy: { statementId: 'asc' },
+      take: limit + 1,
+      where: {
+        ...(options.cursor ? { statementId: { gt: options.cursor } } : {}),
+        tenantId,
+        ...(since ? { stored: { gte: since } } : {}),
+      },
+    })) as any[];
+    rows = found.map((s) => ({
+      id: s.statementId,
+      actor: s.actorIfi,
+      verbId: s.verbId,
+      objectType: s.objectType,
+      objectId: s.objectId ?? null,
+      registration: s.registration ?? null,
+      voidsStatementId: s.voidsStatementId ?? null,
+      scoreScaled: s.statement?.result?.score?.scaled ?? null,
+      timestamp: iso(s.timestamp),
+      stored: iso(s.stored),
+      statement: JSON.stringify(s.statement),
     }));
   } else {
     const found = (await prisma.certificate.findMany({
