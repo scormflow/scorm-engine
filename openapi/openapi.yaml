@@ -2231,6 +2231,50 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /exports/{dataset}/push:
+    parameters:
+      - name: dataset
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ExportDataset' }
+    post:
+      tags: [Exports]
+      summary: Write a dataset into the engine's storage as part files
+      description: |
+        Writes every row changed at or after `since` (all rows without it) to
+        `tenants/<tenantId>/exports/<dataset>/<runAt>/part-00000.<format>`, …
+        in the configured storage (beneath `STORAGE_PREFIX` if set), one file
+        per 10 000 rows; CSV parts each start with a header row. Point a
+        Snowflake stage, Redshift `COPY` or BigQuery transfer at the run's
+        `prefix`, and pass `runAt` as `since` on the next run. A run with no
+        rows writes no files. Synchronous: the response arrives once every
+        part is written.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                format: { type: string, enum: [ndjson, csv], default: ndjson }
+                since:
+                  type: string
+                  format: date-time
+                  description: Only rows created or changed at or after this time.
+      responses:
+        '201':
+          description: Files written
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportPush' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`dataset_not_found`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   # ─────────────────────────────────────────────────────────────────────────
   # LRS — xAPI 1.0.3
   # ─────────────────────────────────────────────────────────────────────────
@@ -4026,6 +4070,31 @@ components:
                 type: string
                 enum: [string, integer, number, timestamp]
                 description: '`timestamp` values are ISO 8601 UTC strings.'
+
+    ExportPush:
+      type: object
+      required: [dataset, format, since, runAt, prefix, rows, files]
+      properties:
+        dataset: { $ref: '#/components/schemas/ExportDataset' }
+        format: { type: string, enum: [ndjson, csv] }
+        since: { type: string, format: date-time, nullable: true }
+        runAt:
+          type: string
+          format: date-time
+          description: When the run started; pass it as `since` on the next run.
+        prefix:
+          type: string
+          description: Storage key prefix holding this run's files.
+        rows: { type: integer }
+        files:
+          type: array
+          items:
+            type: object
+            required: [key, rows, bytes]
+            properties:
+              key: { type: string }
+              rows: { type: integer }
+              bytes: { type: integer }
 
     ScormVersion:
       type: string

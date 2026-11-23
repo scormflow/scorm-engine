@@ -725,6 +725,20 @@ curl -H "X-API-Key: $KEY" "$ENGINE/api/v1/exports/attempts?since=2026-11-20T00:0
 bq load --source_format=NEWLINE_DELIMITED_JSON lms.attempts attempts.ndjson
 ```
 
+To land the files in a bucket instead, `POST /exports/:dataset/push` with
+`{ "format": "csv", "since": "<ISO time>" }` (both optional) writes the same
+rows into the engine's storage — your S3 / R2 / MinIO bucket with
+`STORAGE_DRIVER=s3` — as
+`tenants/<tenantId>/exports/<dataset>/<runAt>/part-00000.<format>`, one file
+per 10 000 rows. The response lists the run's `prefix`, its files and
+`runAt`; point a Snowflake stage, Redshift `COPY` or BigQuery transfer at the
+prefix, and send `runAt` as `since` next time. Parquet is not written yet.
+
+```bash
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"format":"csv","since":"2026-11-20T00:00:00Z"}' "$ENGINE/api/v1/exports/attempts/push"
+```
+
 ---
 
 ## Architecture
@@ -871,7 +885,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
 - [ ] Compliance dashboards (audit log, attestation, certification expiry)
-- [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet) — incremental NDJSON / CSV pull export (attempts, interactions, certificates, xAPI statements) done; push to S3 / Parquet not yet
+- [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet) — incremental NDJSON / CSV pull export (attempts, interactions, certificates, xAPI statements) and push to S3 as part files done; Parquet not yet
 
 ---
 
