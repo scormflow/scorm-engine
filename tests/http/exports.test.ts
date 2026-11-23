@@ -64,12 +64,14 @@ function exportsPrisma() {
 describe('export routes', () => {
   let app: FastifyInstance;
   let calls: any[];
+  let storage: MemoryStorage;
   const auth = { 'x-api-key': API_KEY };
 
   beforeEach(async () => {
     const fake = exportsPrisma();
     calls = fake.calls;
-    app = await buildApp({ env: createTestEnv(), prisma: fake.client, storage: new MemoryStorage() });
+    storage = new MemoryStorage();
+    app = await buildApp({ env: createTestEnv(), prisma: fake.client, storage });
     await app.ready();
   });
 
@@ -140,6 +142,40 @@ describe('export routes', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/exports/learners', headers: auth });
     expect(res.statusCode).toBe(404);
     expect(res.json().code).toBe('dataset_not_found');
+  });
+
+  it('pushes a dataset into tenant storage as part files', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/exports/attempts/push',
+      headers: auth,
+      payload: { format: 'csv', since: '2026-11-01T00:00:00Z' },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    expect(body).toMatchObject({ dataset: 'attempts', format: 'csv', since: '2026-11-01T00:00:00.000Z', rows: 2 });
+    expect(body.prefix).toMatch(/^tenants\/tenant_test\/exports\/attempts\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z$/);
+    expect(body.files).toEqual([{ key: `${body.prefix}/part-00000.csv`, rows: 2, bytes: expect.any(Number) }]);
+    const csv = storage.files.get(body.files[0].key)!.toString();
+    expect(csv.split('\n')[0]!.startsWith('id,courseId,')).toBe(true);
+    expect(calls[0].where.OR[0].startedAt.gte).toEqual(new Date('2026-11-01T00:00:00Z'));
+  });
+
+  it('pushes NDJSON when the body is empty and validates like the pull export', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/exports/attempts/push', headers: auth });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ format: 'ndjson', since: null, rows: 2 });
+
+    const unknown = await app.inject({ method: 'POST', url: '/api/v1/exports/learners/push', headers: auth });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().code).toBe('dataset_not_found');
+
+    for (const payload of [{ format: 'parquet' }, { since: 'yesterday' }, { since: 1700000000 }]) {
+      const bad = await app.inject({ method: 'POST', url: '/api/v1/exports/attempts/push', headers: auth, payload });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().code).toBe('invalid_request');
+    }
+    expect(storage.files.size).toBe(1);
   });
 
   it('rejects a bad format, since or limit', async () => {

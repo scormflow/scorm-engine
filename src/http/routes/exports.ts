@@ -7,17 +7,20 @@ import {
   MAX_EXPORT_LIMIT,
   exportDataset,
   isExportDataset,
+  pushExport,
   toCsv,
   toNdjson,
 } from '../../exports/index.js';
+import type { StorageAdapter } from '../../storage/types.js';
 
 export interface ExportRouteDeps {
   prisma: PrismaClient;
+  storage: StorageAdapter;
 }
 
 /** Warehouse exports under `/exports/*`. */
 export function exportRoutes(deps: ExportRouteDeps): FastifyPluginAsync {
-  const { prisma } = deps;
+  const { prisma, storage } = deps;
 
   return async function (app: FastifyInstance): Promise<void> {
     app.get('/', { preHandler: app.requireApiKey }, async () => ({
@@ -60,6 +63,30 @@ export function exportRoutes(deps: ExportRouteDeps): FastifyPluginAsync {
         .header('content-disposition', `attachment; filename="${dataset}.${format}"`)
         .header('x-next-cursor', page.nextCursor ?? '')
         .send(format === 'csv' ? toCsv(page.columns, page.rows) : toNdjson(page.rows));
+    });
+
+    app.post<{
+      Params: { dataset: string };
+      Body: { format?: unknown; since?: unknown } | undefined;
+    }>('/:dataset/push', { preHandler: app.requireApiKey }, async (req, reply) => {
+      const { dataset } = req.params;
+      const { format = 'ndjson', since } = req.body ?? {};
+      if (!isExportDataset(dataset)) {
+        return reply.code(404).send({
+          code: 'dataset_not_found',
+          message: `Unknown dataset; expected one of ${EXPORT_DATASETS.join(', ')}`,
+        });
+      }
+      if (format !== 'ndjson' && format !== 'csv') {
+        return reply.code(400).send({ code: 'invalid_request', message: 'format must be ndjson or csv' });
+      }
+      const parsedSince = typeof since === 'string' ? new Date(since) : undefined;
+      if (since !== undefined && (!parsedSince || Number.isNaN(parsedSince.getTime()))) {
+        return reply.code(400).send({ code: 'invalid_request', message: 'since must be an ISO timestamp' });
+      }
+
+      reply.code(201);
+      return pushExport(req.tenantId, dataset, prisma, storage, { format, since: parsedSince });
     });
   };
 }
