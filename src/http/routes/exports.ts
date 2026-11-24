@@ -77,8 +77,8 @@ export function exportRoutes(deps: ExportRouteDeps): FastifyPluginAsync {
           message: `Unknown dataset; expected one of ${EXPORT_DATASETS.join(', ')}`,
         });
       }
-      if (format !== 'ndjson' && format !== 'csv') {
-        return reply.code(400).send({ code: 'invalid_request', message: 'format must be ndjson or csv' });
+      if (format !== 'ndjson' && format !== 'csv' && format !== 'parquet') {
+        return reply.code(400).send({ code: 'invalid_request', message: 'format must be ndjson, csv or parquet' });
       }
       const parsedSince = typeof since === 'string' ? new Date(since) : undefined;
       if (since !== undefined && (!parsedSince || Number.isNaN(parsedSince.getTime()))) {

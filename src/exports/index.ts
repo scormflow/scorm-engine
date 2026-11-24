@@ -1,8 +1,9 @@
 /**
  * Warehouse exports: learning records as flat NDJSON / CSV tables, paged by id
  * and filterable by change time for incremental loads, or pushed whole into
- * storage as part files.
+ * storage as NDJSON / CSV / Parquet part files.
  */
+export { toParquet } from './parquet.js';
 export { pushExport } from './push.js';
 export type { ExportFormat, ExportPush, ExportPushFile, ExportPushOptions } from './push.js';
 export {

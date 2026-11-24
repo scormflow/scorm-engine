@@ -7,9 +7,10 @@
 import type { PrismaClient } from '../db/client.js';
 import { tenantKey } from '../storage/scoped.js';
 import type { StorageAdapter } from '../storage/types.js';
-import { MAX_EXPORT_LIMIT, exportDataset, toCsv, toNdjson, type ExportDataset } from './service.js';
+import { toParquet } from './parquet.js';
+import { MAX_EXPORT_LIMIT, exportDataset, toCsv, toNdjson, type ExportDataset, type ExportPage } from './service.js';
 
-export type ExportFormat = 'ndjson' | 'csv';
+export type ExportFormat = 'ndjson' | 'csv' | 'parquet';
 
 export interface ExportPushOptions {
   format?: ExportFormat | undefined;
@@ -37,7 +38,7 @@ export interface ExportPush {
 /**
  * Writes `exports/<dataset>/<runAt>/part-00000.<format>`, … under the tenant's
  * prefix, one file per 10 000 rows. A run with no rows writes no files. Each
- * CSV part has its own header row.
+ * CSV part has its own header row and each Parquet part its own schema.
  */
 export async function pushExport(
   tenantId: string,
@@ -55,7 +56,7 @@ export async function pushExport(
   do {
     const page = await exportDataset(tenantId, dataset, prisma, { since: options.since, cursor, limit: MAX_EXPORT_LIMIT });
     if (page.rows.length === 0) break;
-    const body = Buffer.from(format === 'csv' ? toCsv(page.columns, page.rows) : toNdjson(page.rows));
+    const body = encode(format, page);
     const key = `${prefix}/part-${String(files.length).padStart(5, '0')}.${format}`;
     await storage.put(key, body);
     files.push({ key, rows: page.rows.length, bytes: body.length });
@@ -71,4 +72,9 @@ export async function pushExport(
     rows: files.reduce((sum, f) => sum + f.rows, 0),
     files,
   };
+}
+
+function encode(format: ExportFormat, page: ExportPage): Buffer {
+  if (format === 'parquet') return toParquet(page.columns, page.rows);
+  return Buffer.from(format === 'csv' ? toCsv(page.columns, page.rows) : toNdjson(page.rows));
 }

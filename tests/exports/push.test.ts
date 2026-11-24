@@ -67,6 +67,23 @@ describe('pushExport', () => {
     expect(lines[0]!.startsWith('id,courseId,scoId,learnerId,')).toBe(true);
   });
 
+  it('writes Parquet parts that each carry their own schema footer', async () => {
+    const { prisma } = attemptsPrisma(10_001);
+    const storage = new MemoryStorage();
+    const push = await pushExport('t1', 'attempts', prisma, storage, { format: 'parquet', now: NOW });
+
+    expect(push.files.map((f) => [f.key, f.rows])).toEqual([
+      [`${PREFIX}/part-00000.parquet`, 10_000],
+      [`${PREFIX}/part-00001.parquet`, 1],
+    ]);
+    for (const f of push.files) {
+      const file = storage.files.get(f.key)!;
+      expect(file.length).toBe(f.bytes);
+      expect(file.subarray(0, 4).toString()).toBe('PAR1');
+      expect(file.subarray(-4).toString()).toBe('PAR1');
+    }
+  });
+
   it('writes nothing when no rows changed since the last run', async () => {
     const { prisma } = attemptsPrisma(0);
     const storage = new MemoryStorage();

@@ -170,7 +170,7 @@ describe('export routes', () => {
     expect(unknown.statusCode).toBe(404);
     expect(unknown.json().code).toBe('dataset_not_found');
 
-    for (const payload of [{ format: 'parquet' }, { since: 'yesterday' }, { since: 1700000000 }]) {
+    for (const payload of [{ format: 'json' }, { since: 'yesterday' }, { since: 1700000000 }]) {
       const bad = await app.inject({ method: 'POST', url: '/api/v1/exports/attempts/push', headers: auth, payload });
       expect(bad.statusCode).toBe(400);
       expect(bad.json().code).toBe('invalid_request');
@@ -178,8 +178,23 @@ describe('export routes', () => {
     expect(storage.files.size).toBe(1);
   });
 
+  it('pushes Parquet part files', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/exports/attempts/push',
+      headers: auth,
+      payload: { format: 'parquet' },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    expect(body).toMatchObject({ format: 'parquet', rows: 2 });
+    expect(body.files).toEqual([{ key: `${body.prefix}/part-00000.parquet`, rows: 2, bytes: expect.any(Number) }]);
+    expect(storage.files.get(body.files[0].key)!.subarray(0, 4).toString()).toBe('PAR1');
+  });
+
   it('rejects a bad format, since or limit', async () => {
-    for (const query of ['format=json', 'since=yesterday', 'limit=0', 'limit=10001', 'limit=2.5']) {
+    // Parquet is push-only: a page is not a useful Parquet file on its own.
+    for (const query of ['format=json', 'format=parquet','since=yesterday', 'limit=0', 'limit=10001', 'limit=2.5']) {
       const res = await app.inject({ method: 'GET', url: `/api/v1/exports/attempts?${query}`, headers: auth });
       expect(res.statusCode).toBe(400);
       expect(res.json().code).toBe('invalid_request');
