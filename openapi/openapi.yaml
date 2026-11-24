@@ -66,7 +66,8 @@ tags:
     description: |
       Learning records as flat NDJSON / CSV tables for a data warehouse
       (BigQuery, Snowflake, Redshift). Paged by id; `since` returns only rows
-      created or changed after a time, for incremental loads.
+      created or changed after a time, for incremental loads. Pushed runs
+      can also be written as Parquet.
   - name: LRS
     description: |
       Built-in Learning Record Store implementing the xAPI 1.0.3 Statement,
@@ -2244,7 +2245,10 @@ paths:
         Writes every row changed at or after `since` (all rows without it) to
         `tenants/<tenantId>/exports/<dataset>/<runAt>/part-00000.<format>`, …
         in the configured storage (beneath `STORAGE_PREFIX` if set), one file
-        per 10 000 rows; CSV parts each start with a header row. Point a
+        per 10 000 rows; CSV parts each start with a header row. Parquet
+        parts are uncompressed, one row group each, with every column
+        optional: strings as UTF8, integers as INT64, numbers as DOUBLE and
+        timestamps as INT64 UTC milliseconds. Point a
         Snowflake stage, Redshift `COPY` or BigQuery transfer at the run's
         `prefix`, and pass `runAt` as `since` on the next run. A run with no
         rows writes no files. Synchronous: the response arrives once every
@@ -2256,7 +2260,7 @@ paths:
             schema:
               type: object
               properties:
-                format: { type: string, enum: [ndjson, csv], default: ndjson }
+                format: { type: string, enum: [ndjson, csv, parquet], default: ndjson }
                 since:
                   type: string
                   format: date-time
@@ -4076,7 +4080,7 @@ components:
       required: [dataset, format, since, runAt, prefix, rows, files]
       properties:
         dataset: { $ref: '#/components/schemas/ExportDataset' }
-        format: { type: string, enum: [ndjson, csv] }
+        format: { type: string, enum: [ndjson, csv, parquet] }
         since: { type: string, format: date-time, nullable: true }
         runAt:
           type: string

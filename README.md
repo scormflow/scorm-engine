@@ -732,7 +732,10 @@ rows into the engine's storage — your S3 / R2 / MinIO bucket with
 `tenants/<tenantId>/exports/<dataset>/<runAt>/part-00000.<format>`, one file
 per 10 000 rows. The response lists the run's `prefix`, its files and
 `runAt`; point a Snowflake stage, Redshift `COPY` or BigQuery transfer at the
-prefix, and send `runAt` as `since` next time. Parquet is not written yet.
+prefix, and send `runAt` as `since` next time. `"format": "parquet"` writes
+uncompressed Parquet parts (strings as UTF8, integers as INT64, numbers as
+DOUBLE, timestamps as UTC milliseconds), which BigQuery, Snowflake, Redshift
+Spectrum and DuckDB load with their schema.
 
 ```bash
 curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -885,7 +888,7 @@ Checkboxes reflect the actual state of `main`.
 - [x] Git-style course versioning (releases, changelog, metadata/SCO/asset diffs, rollback, pinned attempts)
 - [ ] Universal Learning Content Gateway (SCORM / xAPI / cmi5 / H5P / HTML / video / PDF)
 - [ ] Compliance dashboards (audit log, attestation, certification expiry)
-- [ ] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet) — incremental NDJSON / CSV pull export (attempts, interactions, certificates, xAPI statements) and push to S3 as part files done; Parquet not yet
+- [x] Learning data warehouse export (BigQuery / Snowflake / Redshift / S3 Parquet) — incremental NDJSON / CSV pull export (attempts, interactions, certificates, xAPI statements) and push to S3 as NDJSON / CSV / Parquet part files
 
 ---
 
