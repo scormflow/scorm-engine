@@ -119,6 +119,24 @@ describe('POST /xapi/statements', () => {
     expect(res.json().code).toBe('invalid_statement');
   });
 
+  it('accepts a resent batch with newer statements appended, storing only the new ones', async () => {
+    const ID_B = '22222222-2222-4222-8222-222222222222';
+    const first = sampleStatement({ id: ID_A, timestamp: '2026-11-25T10:00:00.000Z' });
+    const second = sampleStatement({ id: ID_B, timestamp: '2026-11-25T10:05:00.000Z' });
+    await app.inject({ method: 'POST', url: `${BASE}/statements`, headers: headers(), payload: [first] });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `${BASE}/statements`,
+      headers: headers(),
+      payload: [first, second],
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual([ID_A, ID_B]);
+    expect(lrs.statements.map((s) => s.statementId)).toEqual([ID_A, ID_B]);
+  });
+
   it('publishes xapi.statement.stored to the webhook sink', async () => {
     const events: Array<{ tenantId: string; type: string; data: Record<string, any> }> = [];
     const spy = {
