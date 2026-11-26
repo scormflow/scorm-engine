@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { CourseStructureError, parseCourseStructure, type ParsedCourseStructure } from '../cmi5/course-structure.js';
+import { CONTENT_TYPE_LABEL, detectContentType, type ContentType } from '../parser/content-type.js';
 import {
   ManifestParseError,
   parseImsManifest,
@@ -45,6 +46,7 @@ export async function validateScormPackage(
   const issues = new IssueCollector(options.maxIssuesPerCode ?? 25);
   let inventory: ZipInventory | undefined;
   let packageType: PackageType = 'unknown';
+  let contentType: ContentType = 'unknown';
   let manifest: ParsedManifest | null = null;
   let cmi5Structure: ParsedCourseStructure | null = null;
   let launchableCount = 0;
@@ -56,6 +58,7 @@ export async function validateScormPackage(
     return {
       valid: errors.length === 0,
       packageType,
+      contentType,
       version: manifest?.version ?? null,
       manifest,
       cmi5Structure,
@@ -90,6 +93,7 @@ export async function validateScormPackage(
 
   const { entries, contents, totalBytes } = inventory;
   checkEntries(entries, issues);
+  contentType = detectContentType(entries);
   const files = new FileIndex(entries);
   const descriptor = (name: string) => entries.find((e) => !e.unsafe && e.path.toLowerCase() === name);
   const manifestEntry = descriptor('imsmanifest.xml');
@@ -163,6 +167,13 @@ export async function validateScormPackage(
         `imsmanifest.xml was found at '${nested}' but must be at the root of the ZIP; ` +
           'zip the contents of the course folder, not the folder itself',
         nested,
+      );
+    } else if (contentType !== 'unknown') {
+      issues.error(
+        'structure',
+        'missing_manifest',
+        `imsmanifest.xml not found at the root of the package; it holds ${CONTENT_TYPE_LABEL[contentType]} content, ` +
+          'which cannot be imported as a course yet',
       );
     } else {
       issues.error('structure', 'missing_manifest', 'imsmanifest.xml not found at the root of the package');

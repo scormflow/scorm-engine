@@ -69,6 +69,35 @@ describe('validateScormPackage — structure', () => {
     expect(codes(report.errors)).toEqual(['missing_manifest']);
   });
 
+  it('names the content type of packages that cannot be imported yet', async () => {
+    const xapi = await validateScormPackage(zipOf({ 'tincan.xml': '<tincan/>', 'story.html': 'x' }));
+    expect(xapi.packageType).toBe('unknown');
+    expect(xapi.contentType).toBe('xapi');
+    expect(codes(xapi.errors)).toEqual(['missing_manifest']);
+    expect(xapi.errors[0]?.message).toContain('xAPI (Tin Can) content');
+
+    const h5p = await validateScormPackage(zipOf({ 'h5p.json': '{}' }), { accept: 'any' });
+    expect(h5p.contentType).toBe('h5p');
+    expect(h5p.errors[0]?.message).toContain('H5P content');
+
+    const html = await validateScormPackage(zipOf({ 'index.html': 'x' }));
+    expect(html.contentType).toBe('html');
+    expect(codes(html.errors)).toEqual(['missing_manifest']);
+  });
+
+  it('reports contentType for importable packages too', async () => {
+    expect((await validateScormPackage(buildScormZip())).contentType).toBe('scorm');
+    expect((await validateScormPackage(buildCmi5Zip())).contentType).toBe('cmi5');
+  });
+
+  it('still points at a nested manifest when the root has an index.html', async () => {
+    const report = await validateScormPackage(
+      zipOf({ 'index.html': 'x', 'my-course/imsmanifest.xml': manifest12('') }),
+    );
+    expect(report.contentType).toBe('html');
+    expect(codes(report.errors)).toEqual(['manifest_not_at_root']);
+  });
+
   it('flags OS junk files as info', async () => {
     const report = await validateScormPackage(
       buildScormZip({

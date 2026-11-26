@@ -1,3 +1,4 @@
+import { CONTENT_TYPE_LABEL } from '../parser/content-type.js';
 import type { ScormVersion } from '../parser/manifest.js';
 import { formatBytes } from './checks.js';
 import type { PackageValidationReport, ValidationIssue } from './types.js';
@@ -23,7 +24,7 @@ export function formatReport(report: PackageValidationReport, source: string): s
       ? (report.version ? VERSION_LABEL[report.version] : 'SCORM')
       : report.packageType === 'cmi5'
         ? 'cmi5'
-        : 'unknown package type';
+        : CONTENT_TYPE_LABEL[report.contentType];
   const title = report.manifest?.title ?? report.cmi5Structure?.title ?? null;
 
   lines.push(`${source}: ${kind}${title ? ` — "${title}"` : ''}`);

@@ -11,6 +11,8 @@ export {
   ZipExtractionError,
 } from './zip.js';
 export type { ExtractedFile, ZipInventory, ZipInventoryEntry } from './zip.js';
+export { CONTENT_TYPE_LABEL, detectContentType } from './content-type.js';
+export type { ContentType } from './content-type.js';
 export { parseImsManifest, parseManifestTree, ManifestParseError } from './manifest.js';
 export type { ParsedManifest, ManifestSco, ScormVersion } from './manifest.js';
 

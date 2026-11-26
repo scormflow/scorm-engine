@@ -13,6 +13,7 @@ export {
 } from './storage/index.js';
 export type { StorageAdapter } from './storage/index.js';
 export {
+  detectContentType,
   ingestScormPackage,
   parsePackageManifest,
   parseImsManifest,
@@ -20,7 +21,7 @@ export {
   PackageIngestError,
   ZipExtractionError,
 } from './parser/index.js';
-export type { ParsedManifest, ManifestSco, ScormVersion } from './parser/index.js';
+export type { ContentType, ParsedManifest, ManifestSco, ScormVersion } from './parser/index.js';
 export {
   createCourseFromUpload,
   validatePackage,

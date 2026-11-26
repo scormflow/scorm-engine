@@ -1,3 +1,4 @@
+import type { ContentType } from '../parser/content-type.js';
 import type { ParsedManifest, ScormVersion } from '../parser/manifest.js';
 import type { ParsedCourseStructure } from '../cmi5/course-structure.js';
 
@@ -27,6 +28,11 @@ export interface PackageValidationReport {
   /** True when there are no `error`-severity issues. */
   valid: boolean;
   packageType: PackageType;
+  /**
+   * What the archive holds, judged by the files at its root. Unlike
+   * `packageType` this also names content that cannot be imported yet.
+   */
+  contentType: ContentType;
   version: ScormVersion | null;
   manifest: ParsedManifest | null;
   /** The parsed `cmi5.xml`, for cmi5 packages. */
