@@ -3006,13 +3006,25 @@ components:
           type: [string, 'null']
           description: Package-relative file the issue is about, when there is one.
 
+    ContentType:
+      type: string
+      enum: [scorm, cmi5, xapi, h5p, html, unknown]
+      description: |
+        What the archive holds, judged by the descriptor at its root (checked in
+        this order): `imsmanifest.xml` → `scorm`, `cmi5.xml` → `cmi5`,
+        `tincan.xml` → `xapi`, `h5p.json` → `h5p`, `index.html` / `index.htm` →
+        `html`. Only `scorm` packages are accepted by `POST /courses` and `cmi5`
+        by `POST /cmi5/courses`; the others fail validation with `missing_manifest`.
+
     ValidationReport:
       type: object
-      required: [valid, version, errors, warnings, info, stats, manifest]
+      required: [valid, contentType, version, errors, warnings, info, stats, manifest]
       properties:
         valid:
           type: boolean
           description: True when there are no `error`-severity issues.
+        contentType:
+          $ref: '#/components/schemas/ContentType'
         version:
           allOf:
             - $ref: '#/components/schemas/ScormVersion'

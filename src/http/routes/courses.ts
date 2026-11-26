@@ -78,6 +78,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
       const report = await validatePackage(buffer);
       return {
         valid: report.valid,
+        contentType: report.contentType,
         version: report.version,
         errors: report.errors,
         warnings: report.warnings,

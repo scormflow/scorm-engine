@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
@@ -125,11 +126,28 @@ describe('POST /api/v1/courses', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.valid).toBe(true);
+    expect(body.contentType).toBe('scorm');
     expect(body.version).toBe('SCORM_1_2');
     expect(body.stats).toMatchObject({ fileCount: 2, launchableCount: 1 });
     expect(Array.isArray(body.warnings)).toBe(true);
     expect(body.info.map((i: { code: string }) => i.code)).toContain('no_runtime_api_reference');
     expect(storage.files.size).toBe(0);
+  });
+
+  it('POST /api/v1/courses/validate names the content type of a non-SCORM package', async () => {
+    const zip = new AdmZip();
+    zip.addFile('h5p.json', Buffer.from('{"title":"Quiz"}', 'utf8'));
+    const { payload, headers } = buildMultipartBody(zip.toBuffer());
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses/validate',
+      payload,
+      headers: { ...headers, 'x-api-key': apiKey },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ valid: false, contentType: 'h5p', manifest: null });
+    expect(body.errors[0]).toMatchObject({ code: 'missing_manifest', category: 'structure' });
   });
 
   it('POST /api/v1/courses/validate reports a missing launch file as invalid', async () => {
