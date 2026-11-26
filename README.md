@@ -179,6 +179,12 @@ also validates cmi5 packages (`cmi5.xml` + AU launch files) and exits `0` valid,
 `1` invalid, `2` on usage or I/O errors. In code: `validateScormPackage(buffer,
 { accept: 'any' })`.
 
+Every report also carries a `contentType` read from the root of the archive —
+`scorm`, `cmi5`, `xapi` (`tincan.xml`), `h5p` (`h5p.json`), `html`
+(`index.html`) or `unknown` — so an xAPI, H5P or plain HTML upload is named as
+such instead of only failing with `missing_manifest`. Those three cannot be
+imported yet; `detectContentType(entries)` is exported for the same check.
+
 ### Course versioning
 
 Courses are released like software. The first upload is release `1.0`;
