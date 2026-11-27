@@ -446,7 +446,9 @@ paths:
                 $ref: '#/components/schemas/Course'
         '400': { $ref: '#/components/responses/BadRequest' }
         '422':
-          description: Invalid SCORM package (malformed ZIP or manifest)
+          description: |
+            Invalid SCORM package (malformed ZIP or manifest). For `missing_manifest`,
+            `details.contentType` (a `ContentType`) says what the archive holds instead.
           content:
             application/json:
               schema:

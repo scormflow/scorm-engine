@@ -102,6 +102,24 @@ describe('POST /api/v1/courses', () => {
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().code).toBe('missing_manifest');
+    expect(res.json().details).toEqual({ contentType: 'unknown' });
+  });
+
+  it('returns 422 naming the content type of an xAPI package', async () => {
+    const zip = new AdmZip();
+    zip.addFile('tincan.xml', Buffer.from('<tincan/>', 'utf8'));
+    zip.addFile('index.html', Buffer.from('<html></html>', 'utf8'));
+    const { payload, headers } = buildMultipartBody(zip.toBuffer());
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses/',
+      payload,
+      headers: { ...headers, 'x-api-key': apiKey },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'missing_manifest', details: { contentType: 'xapi' } });
+    expect(res.json().message).toContain('xAPI (Tin Can)');
+    expect(storage.files.size).toBe(0);
   });
 
   it('returns 400 when no file is attached', async () => {

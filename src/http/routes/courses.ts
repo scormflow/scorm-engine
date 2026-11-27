@@ -66,6 +66,7 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
           return reply.code(err.status).send({
             code: err.code,
             message: err.message,
+            ...(err.contentType ? { details: { contentType: err.contentType } } : {}),
           });
         }
         throw err;
