@@ -17,11 +17,20 @@ export {
   ingestScormPackage,
   parsePackageManifest,
   parseImsManifest,
+  parseTincanXml,
   ManifestParseError,
   PackageIngestError,
+  TincanParseError,
   ZipExtractionError,
 } from './parser/index.js';
-export type { ContentType, ParsedManifest, ManifestSco, ScormVersion } from './parser/index.js';
+export type {
+  ContentType,
+  ParsedManifest,
+  ManifestSco,
+  ParsedTincanPackage,
+  ScormVersion,
+  TincanActivity,
+} from './parser/index.js';
 export {
   createCourseFromUpload,
   validatePackage,
