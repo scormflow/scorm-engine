@@ -175,15 +175,16 @@ npx @scormflow/server validate *.zip --json --strict # CI: exit 1 on warnings to
 
 Each issue has a stable `code`, a `severity` (`error`, `warning`, `info`), a
 `category` and an optional `path`. Only errors make a package invalid. The CLI
-also validates cmi5 packages (`cmi5.xml` + AU launch files) and exits `0` valid,
+also validates cmi5 packages (`cmi5.xml` + AU launch files) and xAPI (Tin Can)
+packages (`tincan.xml`, its launch files and activity ids), and exits `0` valid,
 `1` invalid, `2` on usage or I/O errors. In code: `validateScormPackage(buffer,
-{ accept: 'any' })`.
+{ accept: 'any' })`; over HTTP: `POST /courses/validate?accept=any`.
 
 Every report also carries a `contentType` read from the root of the archive —
 `scorm`, `cmi5`, `xapi` (`tincan.xml`), `h5p` (`h5p.json`), `html`
 (`index.html`) or `unknown` — so an xAPI, H5P or plain HTML upload is named as
 such instead of only failing with `missing_manifest`. Those three cannot be
-imported yet; `detectContentType(entries)` is exported for the same check.
+imported yet (xAPI packages can be validated, see above); `detectContentType(entries)` is exported for the same check.
 
 ### Course versioning
 
