@@ -168,6 +168,42 @@ describe('POST /api/v1/courses', () => {
     expect(body.errors[0]).toMatchObject({ code: 'missing_manifest', category: 'structure' });
   });
 
+  it('POST /api/v1/courses/validate?accept=any validates an xAPI (Tin Can) package', async () => {
+    const zip = new AdmZip();
+    zip.addFile(
+      'tincan.xml',
+      Buffer.from(
+        '<tincan><activities><activity id="https://example.com/story"><name>Story</name><launch>story.html</launch></activity></activities></tincan>',
+        'utf8',
+      ),
+    );
+    zip.addFile('story.html', Buffer.from('<html lang="en"><head><title>Story</title></head></html>', 'utf8'));
+    const upload = (url: string) => {
+      const { payload, headers } = buildMultipartBody(zip.toBuffer());
+      return app.inject({ method: 'POST', url, payload, headers: { ...headers, 'x-api-key': apiKey } });
+    };
+
+    const scorm = (await upload('/api/v1/courses/validate')).json();
+    expect(scorm).toMatchObject({ valid: false, packageType: 'unknown', contentType: 'xapi', tincanPackage: null });
+
+    const res = await upload('/api/v1/courses/validate?accept=any');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      valid: true,
+      packageType: 'xapi',
+      contentType: 'xapi',
+      version: null,
+      manifest: null,
+      cmi5Structure: null,
+      tincanPackage: { title: 'Story', launchActivity: { id: 'https://example.com/story', launch: 'story.html' } },
+      stats: { launchableCount: 1 },
+    });
+
+    const bad = await upload('/api/v1/courses/validate?accept=xapi');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ code: 'invalid_request' });
+  });
+
   it('POST /api/v1/courses/validate reports a missing launch file as invalid', async () => {
     const zip = buildScormZip({
       manifestXml: `<?xml version="1.0"?>
