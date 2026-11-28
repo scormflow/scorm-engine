@@ -25,12 +25,13 @@ export function formatReport(report: PackageValidationReport, source: string): s
       : report.packageType === 'cmi5'
         ? 'cmi5'
         : CONTENT_TYPE_LABEL[report.contentType];
-  const title = report.manifest?.title ?? report.cmi5Structure?.title ?? null;
+  const title = report.manifest?.title ?? report.cmi5Structure?.title ?? report.tincanPackage?.title ?? null;
+  const unit = report.packageType === 'cmi5' ? 'AU' : report.packageType === 'xapi' ? 'activity' : 'SCO';
 
   lines.push(`${source}: ${kind}${title ? ` — "${title}"` : ''}`);
   lines.push(
     `  ${report.stats.fileCount} files, ${formatBytes(report.stats.totalBytes)}, ` +
-      `${report.stats.launchableCount} ${report.packageType === 'cmi5' ? 'AU' : 'SCO'}(s), ` +
+      `${report.stats.launchableCount} ${unit}(s), ` +
       `${report.stats.scannedFiles} HTML/JS file(s) scanned`,
   );
   lines.push('');

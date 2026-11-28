@@ -45,6 +45,19 @@ describe('scormflow CLI', () => {
     expect(out.join('\n')).toContain('quiz.h5p: H5P');
   });
 
+  it('validates an xAPI (Tin Can) package and prints its title', async () => {
+    const zip = new AdmZip();
+    zip.addFile(
+      'tincan.xml',
+      Buffer.from('<tincan><activities><activity id="urn:course:1"><name>Story</name><launch>story.html</launch></activity></activities></tincan>'),
+    );
+    zip.addFile('story.html', Buffer.from(HTML));
+    const { io, out } = harness({ 'story.zip': zip.toBuffer() });
+    expect(await runCli(['validate', 'story.zip'], io)).toBe(0);
+    expect(out.join('\n')).toContain('story.zip: xAPI (Tin Can) — "Story"');
+    expect(out.join('\n')).toContain('1 activity(s)');
+  });
+
   it('--strict fails on warnings', async () => {
     const html = '<html><head><title>x</title><script>API.LMSInitialize("")</script></head></html>';
     const files = { 'warn.zip': buildScormZip({ extraFiles: [{ path: 'index.html', content: html }] }) };
