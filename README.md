@@ -117,6 +117,11 @@ PUT    /api/v1/cmi5/learner-preferences       Set language / audio preferences
 POST   /api/v1/cmi5/fetch                     One-time fetch URL → LRS auth token (AU-facing)
 GET    /api/v1/cmi5/content/:token/*          Engine-hosted AU files (AU-facing)
 
+POST   /api/v1/tincan/courses                 Import an xAPI (Tin Can) package (ZIP with tincan.xml)
+GET    /api/v1/tincan/courses                 List Tin Can courses
+GET    /api/v1/tincan/courses/:id             Course, launch activity, and declared activities
+DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted files
+
 POST   /api/v1/webhooks                       Register an endpoint (returns its secret)
 GET    /api/v1/webhooks                       List endpoints
 GET    /api/v1/webhooks/event-types           Event types you can subscribe to
@@ -183,8 +188,9 @@ packages (`tincan.xml`, its launch files and activity ids), and exits `0` valid,
 Every report also carries a `contentType` read from the root of the archive —
 `scorm`, `cmi5`, `xapi` (`tincan.xml`), `h5p` (`h5p.json`), `html`
 (`index.html`) or `unknown` — so an xAPI, H5P or plain HTML upload is named as
-such instead of only failing with `missing_manifest`. Those three cannot be
-imported yet (xAPI packages can be validated, see above); `detectContentType(entries)` is exported for the same check.
+such instead of only failing with `missing_manifest`. xAPI packages are imported
+through `POST /tincan/courses`; H5P and plain HTML cannot be imported yet.
+`detectContentType(entries)` is exported for the same check.
 
 ### Course versioning
 
