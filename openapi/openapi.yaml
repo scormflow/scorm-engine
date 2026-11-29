@@ -93,6 +93,11 @@ tags:
       cmi5 course hosting: import a course structure, register learners, launch
       AUs, and track moveOn satisfaction. The engine plays the LMS role; AUs talk
       to the built-in LRS directly.
+  - name: Tin Can
+    description: |
+      xAPI (Tin Can) package hosting: import ZIPs that carry a `tincan.xml`
+      instead of an `imsmanifest.xml`. Check an upload first with
+      `POST /courses/validate?accept=any`.
   - name: Webhooks
     description: |
       Register HTTPS endpoints for engine events (course completions, score
@@ -1844,6 +1849,76 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────────────────────────────────────────────────────
+  # Tin Can (xAPI packages)
+  # ───────────────────────────────────────────────────────────────────────
+  /tincan/courses:
+    get:
+      tags: [Tin Can]
+      summary: List Tin Can courses
+      responses:
+        '200':
+          description: Course list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanCourseListResponse' }
+    post:
+      tags: [Tin Can]
+      summary: Import a Tin Can package
+      description: |
+        Accepts a ZIP with `tincan.xml` at its root; the engine hosts the files.
+        The first activity with a `<launch>` is the entry point, and a relative
+        launch URL must name a file in the package (`missing_launch_file`).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                title: { type: string, description: Override the course title. }
+      responses:
+        '201':
+          description: Course imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanCourse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422':
+          description: |
+            Invalid package: `invalid_package`, `missing_tincan_xml`,
+            `malformed_xml`, `no_activities`, `invalid_activity`, `no_launch`
+            or `missing_launch_file`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tincan/courses/{tincanCourseId}:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Tin Can]
+      summary: Get a Tin Can course
+      responses:
+        '200':
+          description: Course
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanCourse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Tin Can]
+      summary: Delete a Tin Can course and its hosted files
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────────────────────────────────────────────────
   # Webhooks
   # ───────────────────────────────────────────────────────────────────────
   /webhooks:
@@ -3120,6 +3195,34 @@ components:
           items: { $ref: '#/components/schemas/TincanActivity' }
         launchActivity:
           $ref: '#/components/schemas/TincanActivity'
+
+    TincanCourse:
+      type: object
+      required: [id, title, description, launchActivityId, launchUrl, activities, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        launchActivityId:
+          type: string
+          description: Id (IRI) of the activity whose `<launch>` is the entry point.
+        launchUrl:
+          type: string
+          description: Package-relative (or absolute) launch URL, as declared in `tincan.xml`.
+        activities:
+          type: array
+          items: { $ref: '#/components/schemas/TincanActivity' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    TincanCourseListResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TincanCourse' }
+        pagination: { $ref: '#/components/schemas/Pagination' }
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:

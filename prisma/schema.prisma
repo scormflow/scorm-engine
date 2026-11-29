@@ -24,6 +24,7 @@ model Tenant {
   cmi5Courses    Cmi5Course[]
   cmi5Regs       Cmi5Registration[]
   cmi5Sessions   Cmi5Session[]
+  tincanCourses  TincanCourse[]
   webhookEndpoints  WebhookEndpoint[]
   webhookDeliveries WebhookDelivery[]
   certificates      Certificate[]
@@ -569,6 +570,32 @@ model Cmi5Session {
   au           Cmi5Au           @relation(fields: [auId], references: [id], onDelete: Cascade)
 
   @@index([registrationId, auId])
+  @@index([tenantId])
+}
+
+// ---------------------------------------------------------------------------
+// xAPI (Tin Can) packages
+// ---------------------------------------------------------------------------
+
+/// An imported Tin Can package: a ZIP with `tincan.xml` at its root.
+model TincanCourse {
+  id               String   @id @default(cuid())
+  tenantId         String
+  title            String
+  description      String?
+  /// Storage prefix of the extracted package.
+  storageKey       String
+  /// Id (IRI) of the activity whose `<launch>` is the package entry point.
+  launchActivityId String
+  /// Package-relative (or absolute) launch URL, as declared in `tincan.xml`.
+  launchUrl        String
+  /// Every declared activity, as returned by the parser.
+  activities       Json
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([tenantId])
 }
 
