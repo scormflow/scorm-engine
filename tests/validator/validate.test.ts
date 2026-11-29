@@ -69,13 +69,15 @@ describe('validateScormPackage — structure', () => {
     expect(codes(report.errors)).toEqual(['missing_manifest']);
   });
 
-  it('names the content type of packages that cannot be imported yet', async () => {
+  it('points xAPI packages at POST /tincan/courses in scorm mode', async () => {
     const xapi = await validateScormPackage(zipOf({ 'tincan.xml': '<tincan/>', 'story.html': 'x' }));
     expect(xapi.packageType).toBe('unknown');
     expect(xapi.contentType).toBe('xapi');
     expect(codes(xapi.errors)).toEqual(['missing_manifest']);
-    expect(xapi.errors[0]?.message).toContain('xAPI (Tin Can) content');
+    expect(xapi.errors[0]?.message).toContain('import it through POST /tincan/courses');
+  });
 
+  it('names the content type of packages that cannot be imported yet', async () => {
     const h5p = await validateScormPackage(zipOf({ 'h5p.json': '{}' }), { accept: 'any' });
     expect(h5p.contentType).toBe('h5p');
     expect(h5p.errors[0]?.message).toContain('H5P content');

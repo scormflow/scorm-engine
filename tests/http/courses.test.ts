@@ -118,7 +118,7 @@ describe('POST /api/v1/courses', () => {
     });
     expect(res.statusCode).toBe(422);
     expect(res.json()).toMatchObject({ code: 'missing_manifest', details: { contentType: 'xapi' } });
-    expect(res.json().message).toContain('xAPI (Tin Can)');
+    expect(res.json().message).toContain('import it through POST /tincan/courses');
     expect(storage.files.size).toBe(0);
   });
 

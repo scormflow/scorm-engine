@@ -177,6 +177,12 @@ export async function validateScormPackage(
       'missing_manifest',
       'This is a cmi5 package (cmi5.xml, no imsmanifest.xml); import it through POST /cmi5/courses instead',
     );
+  } else if (tincanEntry) {
+    issues.error(
+      'structure',
+      'missing_manifest',
+      'This is an xAPI package (tincan.xml, no imsmanifest.xml); import it through POST /tincan/courses instead',
+    );
   } else {
     const nested = findNestedManifest(entries, 'imsmanifest.xml');
     if (nested) {

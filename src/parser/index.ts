@@ -111,6 +111,8 @@ export async function parsePackageManifest(buffer: Buffer): Promise<ParsedManife
     let message = 'imsmanifest.xml not found at the root of the SCORM package';
     if (contentType === 'cmi5') {
       message = 'This is a cmi5 package (cmi5.xml, no imsmanifest.xml); import it through POST /cmi5/courses instead';
+    } else if (contentType === 'xapi') {
+      message = 'This is an xAPI package (tincan.xml, no imsmanifest.xml); import it through POST /tincan/courses instead';
     } else if (contentType !== 'unknown' && contentType !== 'scorm') {
       message += `; it holds ${CONTENT_TYPE_LABEL[contentType]} content, which cannot be imported as a course yet`;
     }
