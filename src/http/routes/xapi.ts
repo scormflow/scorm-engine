@@ -4,6 +4,7 @@ import type { Env } from '../../config/env.js';
 import type { PrismaClient } from '../../db/client.js';
 import type { StorageAdapter } from '../../storage/types.js';
 import { verifyCmi5Authorization, type Cmi5AuthPayload } from '../../auth/cmi5-token.js';
+import { verifyTincanAuthorization, type TincanAuthPayload } from '../../auth/tincan-token.js';
 import { Cmi5Error, getActiveSession, recordSessionStatements } from '../../cmi5/index.js';
 import type { EventSink } from '../../webhooks/index.js';
 import {
@@ -33,6 +34,7 @@ import {
   saveAttachments,
   statementResponse,
   storeStatements,
+  VOIDED_VERB,
   XAPI_VERSION,
   XapiError,
   type Actor,
@@ -55,6 +57,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Set when the request authenticated with a cmi5 session token. */
     cmi5Session: (Cmi5AuthPayload & { actorIfi: string }) | null;
+    /** Set when the request authenticated with a Tin Can launch token. */
+    tincanLaunch: TincanAuthPayload | null;
   }
 }
 
@@ -87,6 +91,7 @@ export function xapiRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
     });
 
     app.decorateRequest('cmi5Session', null);
+    app.decorateRequest('tincanLaunch', null);
 
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof XapiError || err instanceof Cmi5Error) {
@@ -125,11 +130,12 @@ export function xapiRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
 }
 
 /**
- * Shared guard: a 1.0.x version header plus either a tenant API key or a cmi5
- * session token (`Authorization: Basic`, as minted by the cmi5 fetch URL).
+ * Shared guard: a 1.0.x version header plus either a tenant API key, a cmi5
+ * session token (`Authorization: Basic`, as minted by the cmi5 fetch URL) or a
+ * Tin Can launch token (the `auth` parameter of a Tin Can launch URL).
  *
- * A cmi5 token only reaches its own learner's data: any `agent` parameter must
- * be the registration's actor, and statement access is pinned to the session's
+ * A cmi5 or Tin Can token only reaches its own learner's data: any `agent`
+ * parameter must be the token's actor, and statement access is pinned to its
  * registration by the statement handlers.
  */
 function guard(app: FastifyInstance, prisma: PrismaClient) {
@@ -137,7 +143,18 @@ function guard(app: FastifyInstance, prisma: PrismaClient) {
     const cmi5 = req.headers['x-api-key']
       ? null
       : verifyCmi5Authorization(app, req.headers.authorization);
-    if (cmi5) {
+    const tincan = req.headers['x-api-key'] || cmi5
+      ? null
+      : verifyTincanAuthorization(app, req.headers.authorization);
+    if (tincan) {
+      req.tenantId = tincan.tenantId;
+      req.tincanLaunch = tincan;
+
+      const agentParam = (req.query as Record<string, string | undefined>)?.agent;
+      if (agentParam && actorIfi(parseAgentParam(agentParam)) !== tincan.actorIfi) {
+        throw XapiError.forbidden('A Tin Can launch may only access its own learner');
+      }
+    } else if (cmi5) {
       const session = await getActiveSession(cmi5.tenantId, cmi5.sessionId, prisma);
       if (!session) {
         throw new XapiError(401, 'invalid_session', 'cmi5 session not found');
@@ -245,6 +262,7 @@ function statementRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
           prisma,
         );
       }
+      if (req.tincanLaunch) await checkLaunchStatements(req.tenantId, req.tincanLaunch, statements);
       return storeStatements(
         {
           tenantId: req.tenantId,
@@ -255,6 +273,38 @@ function statementRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
         },
         prisma,
       );
+    }
+
+    /**
+     * A Tin Can launch records only its own learner's statements, in its own
+     * registration (or none), and voids only statements from that registration.
+     * Malformed actors are left for the statement validator to reject.
+     */
+    async function checkLaunchStatements(tenantId: string, launch: TincanAuthPayload, statements: unknown[]) {
+      for (const statement of statements) {
+        const s = statement as {
+          actor?: unknown;
+          verb?: { id?: unknown };
+          object?: { objectType?: unknown; id?: unknown };
+          context?: { registration?: unknown };
+        } | null;
+        const actor = ActorSchema.safeParse(s?.actor);
+        if (actor.success && actorIfi(actor.data) !== launch.actorIfi) {
+          throw XapiError.forbidden('A Tin Can launch may only record statements about its own learner');
+        }
+        const registration = s?.context?.registration;
+        if (registration !== undefined && registration !== launch.registration) {
+          throw XapiError.forbidden('A Tin Can launch may only record statements in its own registration');
+        }
+        if (s?.verb?.id === VOIDED_VERB && typeof s.object?.id === 'string') {
+          const target = (await getStatement(tenantId, s.object.id, {}, prisma)) as {
+            context?: { registration?: string };
+          } | null;
+          if (target && target.context?.registration !== launch.registration) {
+            throw XapiError.forbidden('A Tin Can launch may only void statements in its own registration');
+          }
+        }
+      }
     }
 
     app.get<{ Querystring: Record<string, string | undefined> }>(
@@ -287,10 +337,10 @@ function statementRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
             { voided: Boolean(byVoidedId), format },
             prisma,
           );
+          const pinned = req.cmi5Session?.registrationId ?? req.tincanLaunch?.registration;
           const outsideSession =
-            req.cmi5Session &&
-            (statement as { context?: { registration?: string } } | null)?.context?.registration !==
-              req.cmi5Session.registrationId;
+            pinned !== undefined &&
+            (statement as { context?: { registration?: string } } | null)?.context?.registration !== pinned;
           if (!statement || outsideSession) {
             return reply.code(404).send({ code: 'statement_not_found', message: 'Statement not found' });
           }
@@ -303,6 +353,11 @@ function statementRoutes(deps: XapiRouteDeps): FastifyPluginAsync {
             throw XapiError.forbidden('A cmi5 session may only query its own registration');
           }
           registration = req.cmi5Session.registrationId;
+        } else if (req.tincanLaunch) {
+          if (registration && registration !== req.tincanLaunch.registration) {
+            throw XapiError.forbidden('A Tin Can launch may only query its own registration');
+          }
+          registration = req.tincanLaunch.registration;
         }
 
         const page = await queryStatements(
