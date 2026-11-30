@@ -179,7 +179,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(embedRoutes({ prisma, env }));
       await api.register(xapiRoutes({ prisma, storage, env, events }), { prefix: '/xapi' });
       await api.register(cmi5Routes({ prisma, storage, env, events }), { prefix: '/cmi5' });
-      await api.register(tincanRoutes({ prisma, storage }), { prefix: '/tincan' });
+      await api.register(tincanRoutes({ prisma, storage, env }), { prefix: '/tincan' });
       await api.register(webhookRoutes({ prisma, env, dispatcher: webhooks }), { prefix: '/webhooks' });
       await api.register(eventRoutes({ bus: events, heartbeatSeconds: env.EVENT_STREAM_HEARTBEAT_SECONDS }), {
         prefix: '/events',

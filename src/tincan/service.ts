@@ -8,6 +8,8 @@ import { extractZipToStorage, readZipEntry, ZipExtractionError } from '../parser
 import { tenantKey } from '../storage/scoped.js';
 import type { StorageAdapter } from '../storage/types.js';
 import { resolveHref } from '../validator/checks.js';
+import { actorIfi } from '../xapi/ifi.js';
+import { ActorSchema } from '../xapi/schema.js';
 
 export class TincanError extends Error {
   constructor(
@@ -101,4 +103,68 @@ export async function importTincanCourse(
   }
 
   return courseId;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface LaunchTincanCourseInput {
+  tenantId: string;
+  courseId: string;
+  actor: unknown;
+  /** Reuse a registration to resume; a new one is minted when omitted. */
+  registration?: string | undefined;
+  ttlSeconds: number;
+  lrsEndpoint: string;
+  contentUrlFor: (courseId: string, path: string) => string;
+  /** The `Authorization` value the content sends to the LRS for this learner and registration. */
+  authorizationFor: (claims: { courseId: string; registration: string; actorIfi: string }) => string;
+  now?: Date;
+}
+
+export interface TincanLaunchResult {
+  url: string;
+  registration: string;
+  expiresAt: string;
+}
+
+/**
+ * Compose a launch URL in the Tin Can launch convention: the package entry
+ * point plus `endpoint`, `auth`, `actor`, `registration` and `activity_id`.
+ */
+export async function launchTincanCourse(
+  input: LaunchTincanCourseInput,
+  prisma: PrismaClient,
+): Promise<TincanLaunchResult> {
+  const parsed = ActorSchema.safeParse(input.actor);
+  if (!parsed.success || parsed.data.objectType === 'Group') {
+    throw new TincanError(400, 'invalid_actor', 'actor must be an identified xAPI Agent');
+  }
+  if (input.registration !== undefined && !UUID.test(input.registration)) {
+    throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
+  }
+  const course = await prisma.tincanCourse.findFirst({
+    where: { id: input.courseId, tenantId: input.tenantId },
+    select: { id: true, launchActivityId: true, launchUrl: true },
+  });
+  if (!course) throw new TincanError(404, 'course_not_found', 'Tin Can course not found');
+
+  const now = input.now ?? new Date();
+  const registration = input.registration ?? randomUUID();
+  const base =
+    resolveHref(course.launchUrl) === null ? course.launchUrl : input.contentUrlFor(course.id, course.launchUrl);
+  const url = new URL(base);
+  url.searchParams.set('endpoint', input.lrsEndpoint);
+  url.searchParams.set(
+    'auth',
+    input.authorizationFor({ courseId: course.id, registration, actorIfi: actorIfi(parsed.data) }),
+  );
+  url.searchParams.set('actor', JSON.stringify(parsed.data));
+  url.searchParams.set('registration', registration);
+  url.searchParams.set('activity_id', course.launchActivityId);
+
+  return {
+    url: url.toString(),
+    registration,
+    expiresAt: new Date(now.getTime() + input.ttlSeconds * 1000).toISOString(),
+  };
 }

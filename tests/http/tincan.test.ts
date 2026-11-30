@@ -142,6 +142,167 @@ describe('Tin Can course import', () => {
   });
 });
 
+const ACTOR = { objectType: 'Agent', mbox: 'mailto:ada@example.com', name: 'Ada' };
+const XAPI = { 'x-experience-api-version': '1.0.3' };
+
+async function launch(courseId: string, body: Record<string, unknown> = { actor: ACTOR }) {
+  return app.inject({
+    method: 'POST',
+    url: `${BASE}/courses/${courseId}/launch`,
+    headers: { ...key(), host: 'lms.test' },
+    payload: body,
+  });
+}
+
+/** Read a launch URL the way Tin Can content does. */
+function launchParams(launchUrl: string) {
+  const url = new URL(launchUrl);
+  return {
+    url,
+    endpoint: url.searchParams.get('endpoint')!,
+    actor: JSON.parse(url.searchParams.get('actor')!),
+    registration: url.searchParams.get('registration')!,
+    activityId: url.searchParams.get('activity_id')!,
+    headers: { authorization: url.searchParams.get('auth')!, ...XAPI },
+  };
+}
+
+const statementFor = (actor: unknown, registration: string, extra: Record<string, unknown> = {}) => ({
+  actor,
+  verb: { id: 'http://adlnet.gov/expapi/verbs/experienced' },
+  object: { id: COURSE_IRI },
+  context: { registration },
+  ...extra,
+});
+
+describe('Tin Can launch', () => {
+  it('launches a hosted package against the built-in LRS', async () => {
+    const course = (await upload(tincanZip())).json();
+    const res = await launch(course.id);
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    const p = launchParams(body.url);
+
+    expect(p.url.pathname).toMatch(/^\/api\/v1\/tincan\/content\/[^/]+\/story\.html$/);
+    expect(p.endpoint).toBe('http://lms.test/api/v1/xapi/');
+    expect(p.actor).toEqual(ACTOR);
+    expect(p.activityId).toBe(COURSE_IRI);
+    expect(p.registration).toBe(body.registration);
+    expect(p.registration).toMatch(/^[0-9a-f-]{36}$/);
+    expect(p.headers.authorization.startsWith('Basic ')).toBe(true);
+    expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now());
+
+    const page = await app.inject({ method: 'GET', url: p.url.pathname });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['content-type']).toContain('text/html');
+    const asset = await app.inject({ method: 'GET', url: p.url.pathname.replace('story.html', 'story_content/a.js') });
+    expect(asset.statusCode).toBe(200);
+
+    const sent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers: p.headers,
+      payload: statementFor(p.actor, p.registration),
+    });
+    expect(sent.statusCode).toBe(200);
+    const read = await app.inject({ method: 'GET', url: '/api/v1/xapi/statements', headers: p.headers });
+    expect(read.statusCode).toBe(200);
+    expect(read.json().statements).toHaveLength(1);
+  });
+
+  it('resumes a given registration and builds the actor from learnerId', async () => {
+    const course = (await upload(tincanZip())).json();
+    const registration = '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7';
+    const res = await launch(course.id, { learnerId: 'u-42', learnerName: 'Grace', registration });
+    expect(res.statusCode).toBe(200);
+    const p = launchParams(res.json().url);
+    expect(p.registration).toBe(registration);
+    expect(p.actor).toEqual({
+      objectType: 'Agent',
+      name: 'Grace',
+      account: { homePage: createTestEnv().XAPI_AUTHORITY_HOMEPAGE, name: 'u-42' },
+    });
+  });
+
+  it('keeps an absolute launch URL and appends the launch parameters', async () => {
+    const course = (await upload(zipOf({ 'tincan.xml': tincanXml('https://cdn.example.com/safety/index.html?v=2') }))).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    expect(`${p.url.origin}${p.url.pathname}`).toBe('https://cdn.example.com/safety/index.html');
+    expect(p.url.searchParams.get('v')).toBe('2');
+    expect(p.endpoint).toBe('http://lms.test/api/v1/xapi/');
+  });
+
+  it.each([
+    ['no learner', {}, 'invalid_request'],
+    ['a Group actor', { actor: { objectType: 'Group', mbox: 'mailto:team@example.com' } }, 'invalid_actor'],
+    ['a non-UUID registration', { actor: ACTOR, registration: 'attempt-1' }, 'invalid_registration'],
+  ])('rejects %s', async (_label, body, code) => {
+    const course = (await upload(tincanZip())).json();
+    const res = await launch(course.id, body);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe(code);
+  });
+
+  it('404s an unknown course and requires an API key', async () => {
+    const res = await launch('missing');
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('course_not_found');
+    const anon = await app.inject({ method: 'POST', url: `${BASE}/courses/missing/launch`, payload: { actor: ACTOR } });
+    expect(anon.statusCode).toBe(401);
+  });
+
+  it('scopes the launch token to its own learner and registration', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    const other = launchParams((await launch(course.id, { actor: { mbox: 'mailto:eve@example.com' } })).json().url);
+    const theirs = await app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers: other.headers,
+      payload: statementFor(other.actor, other.registration),
+    });
+    expect(theirs.statusCode).toBe(200);
+    const theirId = theirs.json()[0] as string;
+    const before = lrs.statements.length;
+
+    const post = (payload: object) =>
+      app.inject({ method: 'POST', url: '/api/v1/xapi/statements', headers: p.headers, payload });
+    expect((await post(statementFor(other.actor, p.registration))).statusCode).toBe(403);
+    expect((await post(statementFor(p.actor, other.registration))).statusCode).toBe(403);
+    const voiding = await post(
+      statementFor(p.actor, p.registration, {
+        verb: { id: 'http://adlnet.gov/expapi/verbs/voided' },
+        object: { objectType: 'StatementRef', id: theirId },
+      }),
+    );
+    expect(voiding.statusCode).toBe(403);
+    expect(lrs.statements.length).toBe(before);
+
+    const crossReg = await app.inject({
+      method: 'GET',
+      url: `/api/v1/xapi/statements?registration=${other.registration}`,
+      headers: p.headers,
+    });
+    expect(crossReg.statusCode).toBe(403);
+    const byId = await app.inject({ method: 'GET', url: `/api/v1/xapi/statements?statementId=${theirId}`, headers: p.headers });
+    expect(byId.statusCode).toBe(404);
+
+    const qs = new URLSearchParams({ activityId: COURSE_IRI, agent: JSON.stringify(other.actor), stateId: 'resume' });
+    const otherAgent = await app.inject({ method: 'GET', url: `/api/v1/xapi/activities/state?${qs}`, headers: p.headers });
+    expect(otherAgent.statusCode).toBe(403);
+  });
+
+  it('refuses content requests without a valid token or with a bad path', async () => {
+    const course = (await upload(tincanZip())).json();
+    const { url } = launchParams((await launch(course.id)).json().url);
+    const token = url.pathname.split('/')[5];
+
+    expect((await app.inject({ method: 'GET', url: `${BASE}/content/not-a-token/story.html` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: `${BASE}/content/${token}/missing.html` })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `${BASE}/content/${token}/a/../../x` })).statusCode).toBe(400);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();
