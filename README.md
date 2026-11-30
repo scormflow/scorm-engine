@@ -121,6 +121,8 @@ POST   /api/v1/tincan/courses                 Import an xAPI (Tin Can) package (
 GET    /api/v1/tincan/courses                 List Tin Can courses
 GET    /api/v1/tincan/courses/:id             Course, launch activity, and declared activities
 DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted files
+POST   /api/v1/tincan/courses/:id/launch      Launch for a learner → launch URL (endpoint, auth, actor, registration)
+GET    /api/v1/tincan/content/:token/*        Engine-hosted package files (content-facing)
 
 POST   /api/v1/webhooks                       Register an endpoint (returns its secret)
 GET    /api/v1/webhooks                       List endpoints

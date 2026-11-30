@@ -96,8 +96,8 @@ tags:
   - name: Tin Can
     description: |
       xAPI (Tin Can) package hosting: import ZIPs that carry a `tincan.xml`
-      instead of an `imsmanifest.xml`. Check an upload first with
-      `POST /courses/validate?accept=any`.
+      instead of an `imsmanifest.xml`, and launch them against the built-in LRS.
+      Check an upload first with `POST /courses/validate?accept=any`.
   - name: Webhooks
     description: |
       Register HTTPS endpoints for engine events (course completions, score
@@ -1918,6 +1918,66 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /tincan/courses/{tincanCourseId}/launch:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Tin Can]
+      summary: Launch a Tin Can course for a learner
+      description: |
+        Returns a launch URL in the Tin Can launch convention. Its `auth`
+        parameter only reaches the built-in LRS for this learner and
+        registration: statements about another actor or in another registration,
+        and voiding statements from another registration, are a `403`, and
+        statement queries are pinned to the registration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TincanLaunchRequest' }
+      responses:
+        '200':
+          description: Launch URL
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanLaunchResponse' }
+        '400':
+          description: '`invalid_request`, `invalid_actor` or `invalid_registration`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tincan/content/{token}/{path}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: Content token minted into the launch URL.
+        schema: { type: string }
+      - name: path
+        in: path
+        required: true
+        description: File path inside the package.
+        schema: { type: string }
+    get:
+      tags: [Tin Can]
+      summary: Stream a file from an engine-hosted Tin Can package (content-facing)
+      security: []
+      responses:
+        '200':
+          description: File contents
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   # ───────────────────────────────────────────────────────────────────────
   # Webhooks
   # ───────────────────────────────────────────────────────────────────────
@@ -3223,6 +3283,36 @@ components:
           type: array
           items: { $ref: '#/components/schemas/TincanCourse' }
         pagination: { $ref: '#/components/schemas/Pagination' }
+
+    TincanLaunchRequest:
+      type: object
+      description: Identify the learner with either a full `actor` or a `learnerId`.
+      properties:
+        actor: { $ref: '#/components/schemas/XapiAgent' }
+        learnerId:
+          type: string
+          description: Shorthand for an Agent account on `XAPI_AUTHORITY_HOMEPAGE`.
+        learnerName: { type: string }
+        registration:
+          type: string
+          format: uuid
+          description: Resume this registration; a new one is minted when omitted.
+
+    TincanLaunchResponse:
+      type: object
+      required: [url, registration, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: |
+            The launch URL, carrying `endpoint`, `auth`, `actor`, `registration`
+            and `activity_id`.
+        registration: { type: string, format: uuid }
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the `auth` and content tokens in the URL stop working.
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:
