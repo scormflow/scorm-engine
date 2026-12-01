@@ -303,6 +303,90 @@ describe('Tin Can launch', () => {
   });
 });
 
+describe('Tin Can registration progress', () => {
+  const verb = (name: string) => ({ id: `http://adlnet.gov/expapi/verbs/${name}` });
+
+  async function launchAndSend(courseId: string, statements: Array<Record<string, unknown>>) {
+    const p = launchParams((await launch(courseId)).json().url);
+    for (const extra of statements) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/xapi/statements',
+        headers: p.headers,
+        payload: statementFor(p.actor, p.registration, extra),
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    return p;
+  }
+
+  const progress = (courseId: string, registration: string) =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/registrations/${registration}`, headers: key() });
+
+  it('reports completion, success and score from the launch activity', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = await launchAndSend(course.id, [
+      { verb: verb('attempted'), timestamp: '2026-12-01T10:00:00Z' },
+      { verb: verb('answered'), object: { id: `${COURSE_IRI}/q1` }, result: { success: false }, timestamp: '2026-12-01T10:05:00Z' },
+      { verb: verb('failed'), result: { score: { scaled: 0.4 } }, timestamp: '2026-12-01T10:10:00Z' },
+      { verb: verb('passed'), result: { completion: true, score: { scaled: 0.9 } }, timestamp: '2026-12-01T10:20:00Z' },
+    ]);
+
+    const res = await progress(course.id, p.registration);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      registration: p.registration,
+      courseId: course.id,
+      actor: ACTOR,
+      completed: true,
+      success: true,
+      score: 0.9,
+      statementCount: 4,
+      firstStatementAt: '2026-12-01T10:00:00.000Z',
+      lastStatementAt: '2026-12-01T10:20:00.000Z',
+    });
+  });
+
+  it('leaves success unknown and ignores interaction results until the course reports', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = await launchAndSend(course.id, [
+      { verb: verb('answered'), object: { id: `${COURSE_IRI}/q1` }, result: { success: true, completion: true } },
+      { verb: verb('completed') },
+    ]);
+    expect((await progress(course.id, p.registration)).json()).toMatchObject({
+      completed: true,
+      success: null,
+      score: null,
+      statementCount: 2,
+    });
+  });
+
+  it('skips voided statements', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = await launchAndSend(course.id, [{ verb: verb('failed') }]);
+    lrs.statements[0]!.voided = true;
+    expect((await progress(course.id, p.registration)).json().code).toBe('registration_not_found');
+  });
+
+  it.each([
+    ['a non-UUID registration', 'attempt-1', 400, 'invalid_registration'],
+    ['a registration with no statements', '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7', 404, 'registration_not_found'],
+  ])('rejects %s', async (_label, registration, status, code) => {
+    const course = (await upload(tincanZip())).json();
+    const res = await progress(course.id, registration);
+    expect(res.statusCode).toBe(status);
+    expect(res.json().code).toBe(code);
+  });
+
+  it('404s another course and requires an API key', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = await launchAndSend(course.id, [{ verb: verb('completed') }]);
+    expect((await progress('missing', p.registration)).json().code).toBe('course_not_found');
+    const anon = await app.inject({ method: 'GET', url: `${BASE}/courses/${course.id}/registrations/${p.registration}` });
+    expect(anon.statusCode).toBe(401);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();

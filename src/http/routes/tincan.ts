@@ -6,7 +6,7 @@ import type { TincanActivity } from '../../parser/tincan.js';
 import { isTenantKey } from '../../storage/scoped.js';
 import { type StorageAdapter, StorageNotFoundError } from '../../storage/types.js';
 import { signTincanAuthorization, signTincanContentToken, verifyTincanContentToken } from '../../auth/tincan-token.js';
-import { importTincanCourse, launchTincanCourse, TincanError } from '../../tincan/index.js';
+import { getTincanRegistration, importTincanCourse, launchTincanCourse, TincanError } from '../../tincan/index.js';
 import { contentTypeFor } from './content.js';
 
 export interface TincanRouteDeps {
@@ -91,6 +91,16 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
         prisma,
       );
     });
+
+    app.get<{ Params: { id: string; registration: string } }>(
+      '/courses/:id/registrations/:registration',
+      auth,
+      async (req) =>
+        getTincanRegistration(
+          { tenantId: req.tenantId, courseId: req.params.id, registration: req.params.registration },
+          prisma,
+        ),
+    );
 
     // `/content/<token>/<path>`, as for cmi5.
     app.get<{ Params: { '*': string } }>('/content/*', async (req, reply) => {

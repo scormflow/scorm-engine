@@ -1,4 +1,5 @@
 export {
+  getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
   readTincanPackage,
@@ -7,4 +8,5 @@ export {
   type LaunchTincanCourseInput,
   type TincanLaunchResult,
   type TincanPackageSource,
+  type TincanRegistrationView,
 } from './service.js';

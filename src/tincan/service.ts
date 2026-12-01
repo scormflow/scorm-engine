@@ -168,3 +168,89 @@ export async function launchTincanCourse(
     expiresAt: new Date(now.getTime() + input.ttlSeconds * 1000).toISOString(),
   };
 }
+
+const VERBS = {
+  completed: 'http://adlnet.gov/expapi/verbs/completed',
+  passed: 'http://adlnet.gov/expapi/verbs/passed',
+  failed: 'http://adlnet.gov/expapi/verbs/failed',
+} as const;
+
+export interface TincanRegistrationView {
+  registration: string;
+  courseId: string;
+  actor: unknown;
+  completed: boolean;
+  /** `passed` → true, `failed` → false, null until the content reports either. */
+  success: boolean | null;
+  /** Latest `result.score.scaled` reported against the launch activity. */
+  score: number | null;
+  statementCount: number;
+  firstStatementAt: string;
+  lastStatementAt: string;
+}
+
+interface StatementResult {
+  completion?: boolean;
+  success?: boolean;
+  score?: { scaled?: number };
+}
+
+/**
+ * Progress of one registration, read from the statements the content sent
+ * about the course's activities. Completion, success and score come from
+ * statements about the launch activity only; the latest report wins.
+ */
+export async function getTincanRegistration(
+  input: { tenantId: string; courseId: string; registration: string },
+  prisma: PrismaClient,
+): Promise<TincanRegistrationView> {
+  if (!UUID.test(input.registration)) {
+    throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
+  }
+  const course = await prisma.tincanCourse.findFirst({
+    where: { id: input.courseId, tenantId: input.tenantId },
+    select: { id: true, launchActivityId: true, activities: true },
+  });
+  if (!course) throw new TincanError(404, 'course_not_found', 'Tin Can course not found');
+
+  const activityIds = (course.activities as unknown as Array<{ id: string }>).map((a) => a.id);
+  const rows = await prisma.xapiStatement.findMany({
+    where: {
+      tenantId: input.tenantId,
+      registration: input.registration,
+      voided: false,
+      objectId: { in: activityIds },
+    },
+    orderBy: { stored: 'asc' },
+    select: { verbId: true, objectId: true, statement: true, timestamp: true },
+  });
+  if (rows.length === 0) {
+    throw new TincanError(404, 'registration_not_found', 'No statements for this registration');
+  }
+
+  let completed = false;
+  let success: boolean | null = null;
+  let score: number | null = null;
+  for (const row of rows) {
+    if (row.objectId !== course.launchActivityId) continue;
+    const result = (row.statement as { result?: StatementResult }).result ?? {};
+    if (row.verbId === VERBS.completed || result.completion === true) completed = true;
+    if (row.verbId === VERBS.passed) success = true;
+    else if (row.verbId === VERBS.failed) success = false;
+    else if (typeof result.success === 'boolean') success = result.success;
+    if (typeof result.score?.scaled === 'number') score = result.score.scaled;
+  }
+
+  const times = rows.map((r) => r.timestamp.getTime());
+  return {
+    registration: input.registration,
+    courseId: course.id,
+    actor: (rows[0]!.statement as { actor?: unknown }).actor ?? null,
+    completed,
+    success,
+    score,
+    statementCount: rows.length,
+    firstStatementAt: new Date(Math.min(...times)).toISOString(),
+    lastStatementAt: new Date(Math.max(...times)).toISOString(),
+  };
+}
