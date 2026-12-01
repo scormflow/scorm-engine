@@ -1952,6 +1952,41 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /tincan/courses/{tincanCourseId}/registrations/{registration}:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: registration
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Tin Can]
+      summary: Get a registration's progress
+      description: |
+        Read from the non-voided statements in the registration whose object
+        is one of the course's activities. Completion, success and score come
+        from statements about the launch activity; the latest one wins.
+      responses:
+        '200':
+          description: Registration progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanRegistration' }
+        '400':
+          description: '`invalid_registration`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`course_not_found`, or `registration_not_found` when it has no statements yet.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /tincan/content/{token}/{path}:
     parameters:
       - name: token
@@ -3313,6 +3348,35 @@ components:
           type: string
           format: date-time
           description: When the `auth` and content tokens in the URL stop working.
+
+    TincanRegistration:
+      type: object
+      required: [registration, courseId, actor, completed, success, score, statementCount, firstStatementAt, lastStatementAt]
+      properties:
+        registration: { type: string, format: uuid }
+        courseId: { type: string }
+        actor:
+          description: Actor of the registration's first statement.
+          allOf:
+            - $ref: '#/components/schemas/XapiAgent'
+        completed:
+          type: boolean
+          description: A `completed` verb or `result.completion` on the launch activity.
+        success:
+          type: boolean
+          nullable: true
+          description: |
+            `passed` → true, `failed` → false (or `result.success` with another
+            verb) on the launch activity; null until reported.
+        score:
+          type: number
+          nullable: true
+          description: Latest `result.score.scaled` on the launch activity.
+        statementCount:
+          type: integer
+          description: Non-voided statements about the course's activities.
+        firstStatementAt: { type: string, format: date-time }
+        lastStatementAt: { type: string, format: date-time }
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:
