@@ -385,6 +385,48 @@ describe('Tin Can registration progress', () => {
     const anon = await app.inject({ method: 'GET', url: `${BASE}/courses/${course.id}/registrations/${p.registration}` });
     expect(anon.statusCode).toBe(401);
   });
+
+  const list = (courseId: string, query = '') =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/registrations${query}`, headers: key() });
+
+  it('lists registrations with statements, most recently active first', async () => {
+    const course = (await upload(tincanZip())).json();
+    const first = await launchAndSend(course.id, [
+      { verb: verb('completed'), timestamp: '2026-12-01T10:00:00Z' },
+      { verb: verb('passed'), result: { score: { scaled: 0.8 } }, timestamp: '2026-12-01T10:05:00Z' },
+    ]);
+    const second = await launchAndSend(course.id, [{ verb: verb('attempted'), timestamp: '2026-12-02T09:00:00Z' }]);
+    await launch(course.id);
+    const unregistered = await app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers: { ...key(), ...XAPI },
+      payload: { ...statementFor(ACTOR, first.registration), context: undefined },
+    });
+    expect(unregistered.statusCode).toBe(200);
+
+    const res = await list(course.id);
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.pagination).toEqual({ nextCursor: null, hasMore: false });
+    expect(body.data.map((r: { registration: string }) => r.registration)).toEqual([
+      second.registration,
+      first.registration,
+    ]);
+    expect(body.data[1]).toMatchObject({ completed: true, success: true, score: 0.8, statementCount: 2 });
+    expect(body.data[0]).toMatchObject({ completed: false, success: null, statementCount: 1 });
+
+    const page = (await list(course.id, '?limit=1')).json();
+    expect(page.data).toHaveLength(1);
+    expect(page.pagination.hasMore).toBe(true);
+  });
+
+  it('404s an unknown course when listing and requires an API key', async () => {
+    expect((await list('missing')).json().code).toBe('course_not_found');
+    const course = (await upload(tincanZip())).json();
+    const anon = await app.inject({ method: 'GET', url: `${BASE}/courses/${course.id}/registrations` });
+    expect(anon.statusCode).toBe(401);
+  });
 });
 
 describe('Tin Can course removal', () => {

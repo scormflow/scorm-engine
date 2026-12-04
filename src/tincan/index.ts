@@ -2,6 +2,7 @@ export {
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
+  listTincanRegistrations,
   readTincanPackage,
   TincanError,
   type ImportTincanCourseInput,

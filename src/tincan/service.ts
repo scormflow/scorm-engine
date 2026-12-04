@@ -207,27 +207,78 @@ export async function getTincanRegistration(
   if (!UUID.test(input.registration)) {
     throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
   }
+  const course = await loadProgressCourse(input, prisma);
+  const rows = await courseStatements(course, input.tenantId, input.registration, prisma);
+  if (rows.length === 0) {
+    throw new TincanError(404, 'registration_not_found', 'No statements for this registration');
+  }
+  return summarizeRegistration(input.registration, course, rows);
+}
+
+/**
+ * Every registration that has statements about the course's activities,
+ * most recently active first, summarized as in `getTincanRegistration`.
+ */
+export async function listTincanRegistrations(
+  input: { tenantId: string; courseId: string; limit?: number | undefined },
+  prisma: PrismaClient,
+): Promise<{ data: TincanRegistrationView[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
+  const course = await loadProgressCourse(input, prisma);
+  const rows = await courseStatements(course, input.tenantId, undefined, prisma);
+
+  const byRegistration = new Map<string, StatementRow[]>();
+  for (const row of rows) {
+    if (row.registration === null) continue;
+    const group = byRegistration.get(row.registration);
+    if (group) group.push(row);
+    else byRegistration.set(row.registration, [row]);
+  }
+
+  const views = [...byRegistration].map(([registration, group]) => summarizeRegistration(registration, course, group));
+  views.sort((a, b) => b.lastStatementAt.localeCompare(a.lastStatementAt));
+  return { data: views.slice(0, limit), hasMore: views.length > limit };
+}
+
+interface ProgressCourse {
+  id: string;
+  launchActivityId: string;
+  activities: unknown;
+}
+
+type StatementRow = Awaited<ReturnType<typeof courseStatements>>[number];
+
+async function loadProgressCourse(
+  input: { tenantId: string; courseId: string },
+  prisma: PrismaClient,
+): Promise<ProgressCourse> {
   const course = await prisma.tincanCourse.findFirst({
     where: { id: input.courseId, tenantId: input.tenantId },
     select: { id: true, launchActivityId: true, activities: true },
   });
   if (!course) throw new TincanError(404, 'course_not_found', 'Tin Can course not found');
+  return course;
+}
 
-  const activityIds = (course.activities as unknown as Array<{ id: string }>).map((a) => a.id);
-  const rows = await prisma.xapiStatement.findMany({
-    where: {
-      tenantId: input.tenantId,
-      registration: input.registration,
-      voided: false,
-      objectId: { in: activityIds },
-    },
+function courseStatements(
+  course: ProgressCourse,
+  tenantId: string,
+  registration: string | undefined,
+  prisma: PrismaClient,
+) {
+  const activityIds = (course.activities as Array<{ id: string }>).map((a) => a.id);
+  return prisma.xapiStatement.findMany({
+    where: { tenantId, ...(registration ? { registration } : {}), voided: false, objectId: { in: activityIds } },
     orderBy: { stored: 'asc' },
-    select: { verbId: true, objectId: true, statement: true, timestamp: true },
+    select: { registration: true, verbId: true, objectId: true, statement: true, timestamp: true },
   });
-  if (rows.length === 0) {
-    throw new TincanError(404, 'registration_not_found', 'No statements for this registration');
-  }
+}
 
+function summarizeRegistration(
+  registration: string,
+  course: ProgressCourse,
+  rows: StatementRow[],
+): TincanRegistrationView {
   let completed = false;
   let success: boolean | null = null;
   let score: number | null = null;
@@ -243,7 +294,7 @@ export async function getTincanRegistration(
 
   const times = rows.map((r) => r.timestamp.getTime());
   return {
-    registration: input.registration,
+    registration,
     courseId: course.id,
     actor: (rows[0]!.statement as { actor?: unknown }).actor ?? null,
     completed,

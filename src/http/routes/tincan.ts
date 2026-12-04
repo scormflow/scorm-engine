@@ -6,7 +6,13 @@ import type { TincanActivity } from '../../parser/tincan.js';
 import { isTenantKey } from '../../storage/scoped.js';
 import { type StorageAdapter, StorageNotFoundError } from '../../storage/types.js';
 import { signTincanAuthorization, signTincanContentToken, verifyTincanContentToken } from '../../auth/tincan-token.js';
-import { getTincanRegistration, importTincanCourse, launchTincanCourse, TincanError } from '../../tincan/index.js';
+import {
+  getTincanRegistration,
+  importTincanCourse,
+  launchTincanCourse,
+  listTincanRegistrations,
+  TincanError,
+} from '../../tincan/index.js';
 import { contentTypeFor } from './content.js';
 
 export interface TincanRouteDeps {
@@ -91,6 +97,22 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
         prisma,
       );
     });
+
+    app.get<{ Params: { id: string }; Querystring: { limit?: string } }>(
+      '/courses/:id/registrations',
+      auth,
+      async (req) => {
+        const { data, hasMore } = await listTincanRegistrations(
+          {
+            tenantId: req.tenantId,
+            courseId: req.params.id,
+            limit: req.query.limit ? Number(req.query.limit) || undefined : undefined,
+          },
+          prisma,
+        );
+        return { data, pagination: { nextCursor: null, hasMore } };
+      },
+    );
 
     app.get<{ Params: { id: string; registration: string } }>(
       '/courses/:id/registrations/:registration',
