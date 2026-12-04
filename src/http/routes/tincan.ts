@@ -98,14 +98,25 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
       );
     });
 
-    app.get<{ Params: { id: string }; Querystring: { limit?: string } }>(
+    app.get<{ Params: { id: string }; Querystring: { agent?: string; learnerId?: string; limit?: string } }>(
       '/courses/:id/registrations',
       auth,
       async (req) => {
+        let actor: unknown;
+        if (req.query.agent) {
+          try {
+            actor = JSON.parse(req.query.agent);
+          } catch {
+            throw new TincanError(400, 'invalid_actor', 'agent must be a JSON-encoded xAPI Agent');
+          }
+        } else if (req.query.learnerId) {
+          actor = resolveActor({ learnerId: req.query.learnerId });
+        }
         const { data, hasMore } = await listTincanRegistrations(
           {
             tenantId: req.tenantId,
             courseId: req.params.id,
+            actor,
             limit: req.query.limit ? Number(req.query.limit) || undefined : undefined,
           },
           prisma,

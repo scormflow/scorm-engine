@@ -208,7 +208,7 @@ export async function getTincanRegistration(
     throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
   }
   const course = await loadProgressCourse(input, prisma);
-  const rows = await courseStatements(course, input.tenantId, input.registration, prisma);
+  const rows = await courseStatements(course, input.tenantId, { registration: input.registration }, prisma);
   if (rows.length === 0) {
     throw new TincanError(404, 'registration_not_found', 'No statements for this registration');
   }
@@ -218,14 +218,23 @@ export async function getTincanRegistration(
 /**
  * Every registration that has statements about the course's activities,
  * most recently active first, summarized as in `getTincanRegistration`.
+ * With `actor`, only statements made by that learner count.
  */
 export async function listTincanRegistrations(
-  input: { tenantId: string; courseId: string; limit?: number | undefined },
+  input: { tenantId: string; courseId: string; actor?: unknown; limit?: number | undefined },
   prisma: PrismaClient,
 ): Promise<{ data: TincanRegistrationView[]; hasMore: boolean }> {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
+  let ifi: string | undefined;
+  if (input.actor !== undefined) {
+    const parsed = ActorSchema.safeParse(input.actor);
+    if (!parsed.success || parsed.data.objectType === 'Group') {
+      throw new TincanError(400, 'invalid_actor', 'agent must be an identified xAPI Agent');
+    }
+    ifi = actorIfi(parsed.data);
+  }
   const course = await loadProgressCourse(input, prisma);
-  const rows = await courseStatements(course, input.tenantId, undefined, prisma);
+  const rows = await courseStatements(course, input.tenantId, { actorIfi: ifi }, prisma);
 
   const byRegistration = new Map<string, StatementRow[]>();
   for (const row of rows) {
@@ -263,12 +272,18 @@ async function loadProgressCourse(
 function courseStatements(
   course: ProgressCourse,
   tenantId: string,
-  registration: string | undefined,
+  filter: { registration?: string; actorIfi?: string | undefined },
   prisma: PrismaClient,
 ) {
   const activityIds = (course.activities as Array<{ id: string }>).map((a) => a.id);
   return prisma.xapiStatement.findMany({
-    where: { tenantId, ...(registration ? { registration } : {}), voided: false, objectId: { in: activityIds } },
+    where: {
+      tenantId,
+      ...(filter.registration ? { registration: filter.registration } : {}),
+      ...(filter.actorIfi ? { actorIfi: filter.actorIfi } : {}),
+      voided: false,
+      objectId: { in: activityIds },
+    },
     orderBy: { stored: 'asc' },
     select: { registration: true, verbId: true, objectId: true, statement: true, timestamp: true },
   });

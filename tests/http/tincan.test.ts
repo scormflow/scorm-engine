@@ -306,8 +306,12 @@ describe('Tin Can launch', () => {
 describe('Tin Can registration progress', () => {
   const verb = (name: string) => ({ id: `http://adlnet.gov/expapi/verbs/${name}` });
 
-  async function launchAndSend(courseId: string, statements: Array<Record<string, unknown>>) {
-    const p = launchParams((await launch(courseId)).json().url);
+  async function launchAndSend(
+    courseId: string,
+    statements: Array<Record<string, unknown>>,
+    body: Record<string, unknown> = { actor: ACTOR },
+  ) {
+    const p = launchParams((await launch(courseId, body)).json().url);
     for (const extra of statements) {
       const res = await app.inject({
         method: 'POST',
@@ -419,6 +423,32 @@ describe('Tin Can registration progress', () => {
     const page = (await list(course.id, '?limit=1')).json();
     expect(page.data).toHaveLength(1);
     expect(page.pagination.hasMore).toBe(true);
+  });
+
+  it('filters the list to one learner by agent or learnerId', async () => {
+    const course = (await upload(tincanZip())).json();
+    const ada = await launchAndSend(course.id, [{ verb: verb('completed'), timestamp: '2026-12-01T10:00:00Z' }]);
+    const grace = await launchAndSend(course.id, [{ verb: verb('attempted'), timestamp: '2026-12-02T10:00:00Z' }], {
+      learnerId: 'u-42',
+    });
+    const registrations = async (query: string) =>
+      (await list(course.id, query)).json().data.map((r: { registration: string }) => r.registration);
+
+    const agent = encodeURIComponent(JSON.stringify({ mbox: 'mailto:ADA@example.com' }));
+    expect(await registrations(`?agent=${agent}`)).toEqual([ada.registration]);
+    expect(await registrations('?learnerId=u-42')).toEqual([grace.registration]);
+    expect(await registrations('?learnerId=nobody')).toEqual([]);
+  });
+
+  it.each([
+    ['malformed JSON', '?agent=%7Bmbox', 'invalid_actor'],
+    ['a Group', `?agent=${encodeURIComponent(JSON.stringify({ objectType: 'Group', mbox: 'mailto:t@example.com' }))}`, 'invalid_actor'],
+    ['an agent without an identifier', `?agent=${encodeURIComponent(JSON.stringify({ name: 'Ada' }))}`, 'invalid_actor'],
+  ])('rejects %s as the list filter', async (_label, query, code) => {
+    const course = (await upload(tincanZip())).json();
+    const res = await list(course.id, query);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe(code);
   });
 
   it('404s an unknown course when listing and requires an API key', async () => {
