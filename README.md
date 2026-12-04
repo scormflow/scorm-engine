@@ -122,6 +122,7 @@ GET    /api/v1/tincan/courses                 List Tin Can courses
 GET    /api/v1/tincan/courses/:id             Course, launch activity, and declared activities
 DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted files
 POST   /api/v1/tincan/courses/:id/launch      Launch for a learner → launch URL (endpoint, auth, actor, registration)
+GET    /api/v1/tincan/courses/:id/registrations  Registrations with statements, most recently active first
 GET    /api/v1/tincan/courses/:id/registrations/:registration  Registration progress from its statements
 GET    /api/v1/tincan/content/:token/*        Engine-hosted package files (content-facing)
 

@@ -1952,6 +1952,33 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /tincan/courses/{tincanCourseId}/registrations:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Tin Can]
+      summary: List a course's registrations
+      description: |
+        Every registration with non-voided statements about the course's
+        activities, most recently active first, each summarized as in
+        `GET /tincan/courses/{tincanCourseId}/registrations/{registration}`.
+        Registrations launched but never reported to are not listed.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Registrations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanRegistrationListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /tincan/courses/{tincanCourseId}/registrations/{registration}:
     parameters:
       - name: tincanCourseId
@@ -3377,6 +3404,15 @@ components:
           description: Non-voided statements about the course's activities.
         firstStatementAt: { type: string, format: date-time }
         lastStatementAt: { type: string, format: date-time }
+
+    TincanRegistrationListResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TincanRegistration' }
+        pagination: { $ref: '#/components/schemas/Pagination' }
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:
