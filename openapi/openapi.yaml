@@ -1965,8 +1965,17 @@ paths:
         Every registration with non-voided statements about the course's
         activities, most recently active first, each summarized as in
         `GET /tincan/courses/{tincanCourseId}/registrations/{registration}`.
-        Registrations launched but never reported to are not listed.
+        Registrations launched but never reported to are not listed. With
+        `agent` or `learnerId`, only that learner's statements count.
       parameters:
+        - name: agent
+          in: query
+          description: JSON-encoded xAPI Agent. Either this or `learnerId`.
+          schema: { type: string }
+        - name: learnerId
+          in: query
+          description: Matches the account actor `POST /tincan/courses/{tincanCourseId}/launch` builds from `learnerId`.
+          schema: { type: string }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
@@ -1976,6 +1985,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TincanRegistrationListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
