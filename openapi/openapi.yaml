@@ -1932,7 +1932,8 @@ paths:
         parameter only reaches the built-in LRS for this learner and
         registration: statements about another actor or in another registration,
         and voiding statements from another registration, are a `403`, and
-        statement queries are pinned to the registration.
+        statement queries are pinned to the registration. Once the launch is
+        revoked, the LRS answers it with `401 invalid_session`.
       requestBody:
         required: true
         content:
@@ -2020,6 +2021,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404':
           description: '`course_not_found`, or `registration_not_found` when it has no statements yet.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tincan/courses/{tincanCourseId}/registrations/{registration}/revoke:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: registration
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Tin Can]
+      summary: Revoke a registration's launches
+      description: |
+        Revokes every open launch of the registration: the LRS refuses their
+        `auth` tokens from then on with `401 invalid_session`. Statements
+        already stored are kept. Launching the registration again issues a
+        new token; revoking twice revokes nothing more.
+      responses:
+        '200':
+          description: Launches revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanRevokeResponse' }
+        '400':
+          description: '`invalid_registration`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`course_not_found`, or `registration_not_found` when it was never launched.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3423,6 +3460,15 @@ components:
           type: array
           items: { $ref: '#/components/schemas/TincanRegistration' }
         pagination: { $ref: '#/components/schemas/Pagination' }
+
+    TincanRevokeResponse:
+      type: object
+      required: [registration, revoked]
+      properties:
+        registration: { type: string, format: uuid }
+        revoked:
+          type: integer
+          description: Launches revoked by this call; 0 when they already were.
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:

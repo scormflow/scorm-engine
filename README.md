@@ -124,6 +124,7 @@ DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted fil
 POST   /api/v1/tincan/courses/:id/launch      Launch for a learner → launch URL (endpoint, auth, actor, registration)
 GET    /api/v1/tincan/courses/:id/registrations  Registrations with statements, most recently active first (?agent / ?learnerId)
 GET    /api/v1/tincan/courses/:id/registrations/:registration  Registration progress from its statements
+POST   /api/v1/tincan/courses/:id/registrations/:registration/revoke  Revoke the registration's launch tokens
 GET    /api/v1/tincan/content/:token/*        Engine-hosted package files (content-facing)
 
 POST   /api/v1/webhooks                       Register an endpoint (returns its secret)
