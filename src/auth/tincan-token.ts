@@ -52,7 +52,7 @@ export function verifyTincanAuthorization(
   if (sep === -1 || decoded.slice(0, sep) !== BASIC_USER) return null;
   try {
     const payload = app.jwt.verify<TincanAuthPayload>(decoded.slice(sep + 1));
-    return payload.kind === TINCAN_AUTH_KIND ? payload : null;
+    return payload.kind === TINCAN_AUTH_KIND && typeof payload.launchId === 'string' ? payload : null;
   } catch {
     return null;
   }

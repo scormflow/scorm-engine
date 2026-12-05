@@ -517,6 +517,23 @@ describe('Tin Can launch revocation', () => {
     expect((await send(p)).statusCode).toBe(401);
   });
 
+  it('refuses a token that names no launch', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    const { launchId: _launchId, iat: _iat, exp: _exp, ...claims } = app.jwt.decode<Record<string, unknown>>(
+      Buffer.from(p.headers.authorization.slice(6), 'base64').toString('utf8').slice('tincan:'.length),
+    )!;
+    const jwt = app.jwt.sign(claims, { expiresIn: 60 });
+    const headers = { ...p.headers, authorization: `Basic ${Buffer.from(`tincan:${jwt}`).toString('base64')}` };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers,
+      payload: statementFor(p.actor, p.registration),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
   it('404s a registration that was never launched or another course, and requires an API key', async () => {
     const course = (await upload(tincanZip())).json();
     const p = launchParams((await launch(course.id)).json().url);
