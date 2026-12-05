@@ -25,6 +25,7 @@ model Tenant {
   cmi5Regs       Cmi5Registration[]
   cmi5Sessions   Cmi5Session[]
   tincanCourses  TincanCourse[]
+  tincanLaunches TincanLaunch[]
   webhookEndpoints  WebhookEndpoint[]
   webhookDeliveries WebhookDelivery[]
   certificates      Certificate[]
@@ -594,8 +595,28 @@ model TincanCourse {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  launches TincanLaunch[]
 
+  @@index([tenantId])
+}
+
+/// One `POST /tincan/courses/:id/launch`. The launch token names this row, so
+/// the LRS refuses the token once the row is revoked.
+model TincanLaunch {
+  id           String    @id @default(uuid())
+  tenantId     String
+  courseId     String
+  registration String
+  actorIfi     String
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  course TincanCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, registration])
   @@index([tenantId])
 }
 

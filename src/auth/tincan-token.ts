@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
  * - The **auth token** rides in the launch URL's `auth` parameter as
  *   `Basic base64(tincan:<jwt>)`; the content sends it back on every LRS call.
  *   The JWT names the learner and registration, which scope what the LRS lets
- *   the content read and write.
+ *   the content read and write, and the launch row, which revokes it.
  * - The **content token** rides in the path of engine-hosted package URLs
  *   (`/tincan/content/<token>/story.html`), as for cmi5.
  */
@@ -17,6 +17,7 @@ export const TINCAN_CONTENT_KIND = 'tincan-content';
 export interface TincanAuthPayload {
   kind: typeof TINCAN_AUTH_KIND;
   tenantId: string;
+  launchId: string;
   courseId: string;
   registration: string;
   actorIfi: string;

@@ -459,6 +459,86 @@ describe('Tin Can registration progress', () => {
   });
 });
 
+describe('Tin Can launch revocation', () => {
+  const revoke = (courseId: string, registration: string) =>
+    app.inject({ method: 'POST', url: `${BASE}/courses/${courseId}/registrations/${registration}/revoke`, headers: key() });
+
+  const send = (p: ReturnType<typeof launchParams>) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers: p.headers,
+      payload: statementFor(p.actor, p.registration),
+    });
+
+  it('refuses every open launch of the registration and leaves others working', async () => {
+    const course = (await upload(tincanZip())).json();
+    const first = launchParams((await launch(course.id)).json().url);
+    const resumed = launchParams((await launch(course.id, { actor: ACTOR, registration: first.registration })).json().url);
+    const other = launchParams((await launch(course.id)).json().url);
+    expect((await send(first)).statusCode).toBe(200);
+
+    const res = await revoke(course.id, first.registration);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ registration: first.registration, revoked: 2 });
+
+    for (const p of [first, resumed]) {
+      const refused = await send(p);
+      expect(refused.statusCode).toBe(401);
+      expect(refused.json().code).toBe('invalid_session');
+      const read = await app.inject({ method: 'GET', url: '/api/v1/xapi/statements', headers: p.headers });
+      expect(read.statusCode).toBe(401);
+    }
+    expect((await send(other)).statusCode).toBe(200);
+
+    const progress = await app.inject({
+      method: 'GET',
+      url: `${BASE}/courses/${course.id}/registrations/${first.registration}`,
+      headers: key(),
+    });
+    expect(progress.json().statementCount).toBe(1);
+  });
+
+  it('is idempotent and lets the registration be launched again', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    await revoke(course.id, p.registration);
+
+    expect((await revoke(course.id, p.registration)).json()).toEqual({ registration: p.registration, revoked: 0 });
+    const again = launchParams((await launch(course.id, { actor: ACTOR, registration: p.registration })).json().url);
+    expect((await send(again)).statusCode).toBe(200);
+    expect((await send(p)).statusCode).toBe(401);
+  });
+
+  it('refuses a token whose launch no longer exists', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    lrs.tincanLaunches.length = 0;
+    expect((await send(p)).statusCode).toBe(401);
+  });
+
+  it('404s a registration that was never launched or another course, and requires an API key', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+
+    const never = await revoke(course.id, '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7');
+    expect(never.statusCode).toBe(404);
+    expect(never.json().code).toBe('registration_not_found');
+    expect((await revoke('missing', p.registration)).json().code).toBe('course_not_found');
+    expect((await revoke(course.id, 'attempt-1')).json().code).toBe('invalid_registration');
+
+    lrs.tincanCourses[0]!.tenantId = 'tenant_other';
+    lrs.tincanLaunches[0]!.tenantId = 'tenant_other';
+    expect((await revoke(course.id, p.registration)).statusCode).toBe(404);
+
+    const anon = await app.inject({
+      method: 'POST',
+      url: `${BASE}/courses/${course.id}/registrations/${p.registration}/revoke`,
+    });
+    expect(anon.statusCode).toBe(401);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();

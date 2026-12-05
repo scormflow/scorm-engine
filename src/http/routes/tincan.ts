@@ -11,6 +11,7 @@ import {
   importTincanCourse,
   launchTincanCourse,
   listTincanRegistrations,
+  revokeTincanRegistration,
   TincanError,
 } from '../../tincan/index.js';
 import { contentTypeFor } from './content.js';
@@ -130,6 +131,16 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
       auth,
       async (req) =>
         getTincanRegistration(
+          { tenantId: req.tenantId, courseId: req.params.id, registration: req.params.registration },
+          prisma,
+        ),
+    );
+
+    app.post<{ Params: { id: string; registration: string } }>(
+      '/courses/:id/registrations/:registration/revoke',
+      auth,
+      async (req) =>
+        revokeTincanRegistration(
           { tenantId: req.tenantId, courseId: req.params.id, registration: req.params.registration },
           prisma,
         ),

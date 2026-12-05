@@ -116,8 +116,8 @@ export interface LaunchTincanCourseInput {
   ttlSeconds: number;
   lrsEndpoint: string;
   contentUrlFor: (courseId: string, path: string) => string;
-  /** The `Authorization` value the content sends to the LRS for this learner and registration. */
-  authorizationFor: (claims: { courseId: string; registration: string; actorIfi: string }) => string;
+  /** The `Authorization` value the content sends to the LRS for this launch. */
+  authorizationFor: (claims: { launchId: string; courseId: string; registration: string; actorIfi: string }) => string;
   now?: Date;
 }
 
@@ -150,13 +150,19 @@ export async function launchTincanCourse(
 
   const now = input.now ?? new Date();
   const registration = input.registration ?? randomUUID();
+  const ifi = actorIfi(parsed.data);
+  const expiresAt = new Date(now.getTime() + input.ttlSeconds * 1000);
+  const launch = await prisma.tincanLaunch.create({
+    data: { id: randomUUID(), tenantId: input.tenantId, courseId: course.id, registration, actorIfi: ifi, expiresAt },
+  });
+
   const base =
     resolveHref(course.launchUrl) === null ? course.launchUrl : input.contentUrlFor(course.id, course.launchUrl);
   const url = new URL(base);
   url.searchParams.set('endpoint', input.lrsEndpoint);
   url.searchParams.set(
     'auth',
-    input.authorizationFor({ courseId: course.id, registration, actorIfi: actorIfi(parsed.data) }),
+    input.authorizationFor({ launchId: launch.id, courseId: course.id, registration, actorIfi: ifi }),
   );
   url.searchParams.set('actor', JSON.stringify(parsed.data));
   url.searchParams.set('registration', registration);
@@ -165,8 +171,40 @@ export async function launchTincanCourse(
   return {
     url: url.toString(),
     registration,
-    expiresAt: new Date(now.getTime() + input.ttlSeconds * 1000).toISOString(),
+    expiresAt: expiresAt.toISOString(),
   };
+}
+
+/**
+ * Revoke every open launch of a registration: the LRS refuses their tokens
+ * from then on. Launching the registration again issues a new token.
+ */
+export async function revokeTincanRegistration(
+  input: { tenantId: string; courseId: string; registration: string; now?: Date },
+  prisma: PrismaClient,
+): Promise<{ registration: string; revoked: number }> {
+  if (!UUID.test(input.registration)) {
+    throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
+  }
+  const where = { tenantId: input.tenantId, courseId: input.courseId, registration: input.registration };
+  const launched = await prisma.tincanLaunch.findFirst({ where, select: { id: true } });
+  if (!launched) {
+    await loadProgressCourse(input, prisma);
+    throw new TincanError(404, 'registration_not_found', 'No launches for this registration');
+  }
+  const { count } = await prisma.tincanLaunch.updateMany({
+    where: { ...where, revokedAt: null },
+    data: { revokedAt: input.now ?? new Date() },
+  });
+  return { registration: input.registration, revoked: count };
+}
+
+/** The launch a Tin Can token names, if it is still open. */
+export function getActiveTincanLaunch(tenantId: string, launchId: string, prisma: PrismaClient) {
+  return prisma.tincanLaunch.findFirst({
+    where: { id: launchId, tenantId, revokedAt: null },
+    select: { id: true },
+  });
 }
 
 const VERBS = {

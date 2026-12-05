@@ -6,6 +6,7 @@ import type { StorageAdapter } from '../../storage/types.js';
 import { verifyCmi5Authorization, type Cmi5AuthPayload } from '../../auth/cmi5-token.js';
 import { verifyTincanAuthorization, type TincanAuthPayload } from '../../auth/tincan-token.js';
 import { Cmi5Error, getActiveSession, recordSessionStatements } from '../../cmi5/index.js';
+import { getActiveTincanLaunch } from '../../tincan/index.js';
 import type { EventSink } from '../../webhooks/index.js';
 import {
   actorIfi,
@@ -147,6 +148,9 @@ function guard(app: FastifyInstance, prisma: PrismaClient) {
       ? null
       : verifyTincanAuthorization(app, req.headers.authorization);
     if (tincan) {
+      if (!(await getActiveTincanLaunch(tincan.tenantId, tincan.launchId, prisma))) {
+        throw new XapiError(401, 'invalid_session', 'Tin Can launch not found or revoked');
+      }
       req.tenantId = tincan.tenantId;
       req.tincanLaunch = tincan;
 

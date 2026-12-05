@@ -21,6 +21,7 @@ export interface MockLrs {
   profiles: ProfileRow[];
   cmi5: Cmi5Tables;
   tincanCourses: Array<Record<string, any>>;
+  tincanLaunches: Array<Record<string, any>>;
   webhooks: WebhookTables;
 }
 
@@ -170,6 +171,7 @@ export function createMockLrs(options: MockLrsOptions = {}): MockLrs {
 
   const cmi5: Cmi5Tables = { courses: [], aus: [], registrations: [], sessions: [] };
   const tincanCourses: Array<Record<string, any>> = [];
+  const tincanLaunches: Array<Record<string, any>> = [];
   const webhooks: WebhookTables = { endpoints: [], deliveries: [] };
 
   const prisma = {
@@ -190,6 +192,7 @@ export function createMockLrs(options: MockLrsOptions = {}): MockLrs {
       launchedAt: new Date(),
     })),
     tincanCourse: table(tincanCourses, 'tcc', () => ({ description: null })),
+    tincanLaunch: table(tincanLaunches, 'tcl', () => ({ revokedAt: null })),
     webhookEndpoint: table(webhooks.endpoints, 'whe', () => ({ description: null, enabled: true })),
     webhookDelivery: table(webhooks.deliveries, 'whd', () => ({
       status: 'PENDING',
@@ -204,7 +207,7 @@ export function createMockLrs(options: MockLrsOptions = {}): MockLrs {
     $transaction: async (fn: any) => fn(prisma),
   } as unknown as PrismaClient;
 
-  return { prisma, tenantId, apiKey, statements, states, profiles, cmi5, tincanCourses, webhooks };
+  return { prisma, tenantId, apiKey, statements, states, profiles, cmi5, tincanCourses, tincanLaunches, webhooks };
 }
 
 export interface Cmi5Tables {

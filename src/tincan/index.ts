@@ -1,9 +1,11 @@
 export {
+  getActiveTincanLaunch,
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
   listTincanRegistrations,
   readTincanPackage,
+  revokeTincanRegistration,
   TincanError,
   type ImportTincanCourseInput,
   type LaunchTincanCourseInput,
