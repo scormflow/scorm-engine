@@ -499,6 +499,34 @@ describe('Tin Can launch revocation', () => {
     expect(progress.json().statementCount).toBe(1);
   });
 
+  it('stops serving the package to revoked launches', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    const other = launchParams((await launch(course.id)).json().url);
+    expect((await app.inject({ method: 'GET', url: p.url.pathname })).statusCode).toBe(200);
+
+    await revoke(course.id, p.registration);
+    const page = await app.inject({ method: 'GET', url: p.url.pathname });
+    expect(page.statusCode).toBe(401);
+    expect(page.json().code).toBe('unauthorized');
+    const asset = await app.inject({ method: 'GET', url: p.url.pathname.replace('story.html', 'story_content/a.js') });
+    expect(asset.statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: other.url.pathname })).statusCode).toBe(200);
+
+    const again = launchParams((await launch(course.id, { actor: ACTOR, registration: p.registration })).json().url);
+    expect((await app.inject({ method: 'GET', url: again.url.pathname })).statusCode).toBe(200);
+  });
+
+  it('refuses a content token that names no launch', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    const { launchId: _launchId, iat: _iat, exp: _exp, ...claims } = app.jwt.decode<Record<string, unknown>>(
+      p.url.pathname.split('/')[5]!,
+    )!;
+    const token = app.jwt.sign(claims, { expiresIn: 60 });
+    expect((await app.inject({ method: 'GET', url: `${BASE}/content/${token}/story.html` })).statusCode).toBe(401);
+  });
+
   it('is idempotent and lets the registration be launched again', async () => {
     const course = (await upload(tincanZip())).json();
     const p = launchParams((await launch(course.id)).json().url);
@@ -515,6 +543,7 @@ describe('Tin Can launch revocation', () => {
     const p = launchParams((await launch(course.id)).json().url);
     lrs.tincanLaunches.length = 0;
     expect((await send(p)).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: p.url.pathname })).statusCode).toBe(401);
   });
 
   it('refuses a token that names no launch', async () => {

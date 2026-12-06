@@ -8,7 +8,8 @@ import type { FastifyInstance } from 'fastify';
  *   The JWT names the learner and registration, which scope what the LRS lets
  *   the content read and write, and the launch row, which revokes it.
  * - The **content token** rides in the path of engine-hosted package URLs
- *   (`/tincan/content/<token>/story.html`), as for cmi5.
+ *   (`/tincan/content/<token>/story.html`), as for cmi5. It names the same
+ *   launch row, so revoking the launch also stops the package being served.
  */
 
 export const TINCAN_AUTH_KIND = 'tincan';
@@ -26,6 +27,7 @@ export interface TincanAuthPayload {
 export interface TincanContentPayload {
   kind: typeof TINCAN_CONTENT_KIND;
   tenantId: string;
+  launchId: string;
   courseId: string;
 }
 
@@ -72,7 +74,7 @@ export function verifyTincanContentToken(
 ): TincanContentPayload | null {
   try {
     const payload = app.jwt.verify<TincanContentPayload>(token);
-    return payload.kind === TINCAN_CONTENT_KIND ? payload : null;
+    return payload.kind === TINCAN_CONTENT_KIND && typeof payload.launchId === 'string' ? payload : null;
   } catch {
     return null;
   }

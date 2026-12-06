@@ -115,7 +115,7 @@ export interface LaunchTincanCourseInput {
   registration?: string | undefined;
   ttlSeconds: number;
   lrsEndpoint: string;
-  contentUrlFor: (courseId: string, path: string) => string;
+  contentUrlFor: (claims: { launchId: string; courseId: string }, path: string) => string;
   /** The `Authorization` value the content sends to the LRS for this launch. */
   authorizationFor: (claims: { launchId: string; courseId: string; registration: string; actorIfi: string }) => string;
   now?: Date;
@@ -157,7 +157,9 @@ export async function launchTincanCourse(
   });
 
   const base =
-    resolveHref(course.launchUrl) === null ? course.launchUrl : input.contentUrlFor(course.id, course.launchUrl);
+    resolveHref(course.launchUrl) === null
+      ? course.launchUrl
+      : input.contentUrlFor({ launchId: launch.id, courseId: course.id }, course.launchUrl);
   const url = new URL(base);
   url.searchParams.set('endpoint', input.lrsEndpoint);
   url.searchParams.set(
@@ -177,7 +179,7 @@ export async function launchTincanCourse(
 
 /**
  * Revoke every open launch of a registration: the LRS refuses their tokens
- * from then on. Launching the registration again issues a new token.
+ * and the package is no longer served to them from then on. Launching the registration again issues a new token.
  */
 export async function revokeTincanRegistration(
   input: { tenantId: string; courseId: string; registration: string; now?: Date },

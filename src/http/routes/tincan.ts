@@ -7,6 +7,7 @@ import { isTenantKey } from '../../storage/scoped.js';
 import { type StorageAdapter, StorageNotFoundError } from '../../storage/types.js';
 import { signTincanAuthorization, signTincanContentToken, verifyTincanContentToken } from '../../auth/tincan-token.js';
 import {
+  getActiveTincanLaunch,
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
@@ -91,8 +92,8 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
           registration: body.registration,
           ttlSeconds: ttl,
           lrsEndpoint: `${apiBase}/xapi/`,
-          contentUrlFor: (courseId, path) =>
-            `${apiBase}/tincan/content/${signTincanContentToken(app, { tenantId, courseId }, ttl)}/${path}`,
+          contentUrlFor: (claims, path) =>
+            `${apiBase}/tincan/content/${signTincanContentToken(app, { tenantId, ...claims }, ttl)}/${path}`,
           authorizationFor: (claims) => signTincanAuthorization(app, { tenantId, ...claims }, ttl),
         },
         prisma,
@@ -156,7 +157,7 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
         return reply.code(400).send({ code: 'invalid_path', message: 'Invalid content path' });
       }
       const claim = verifyTincanContentToken(app, token);
-      if (!claim) {
+      if (!claim || !(await getActiveTincanLaunch(claim.tenantId, claim.launchId, prisma))) {
         return reply.code(401).send({ code: 'unauthorized', message: 'Content access denied' });
       }
       const course = await prisma.tincanCourse.findFirst({
