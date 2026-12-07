@@ -11,6 +11,7 @@ import {
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
+  listTincanLaunches,
   listTincanRegistrations,
   revokeTincanRegistration,
   TincanError,
@@ -135,6 +136,17 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
           { tenantId: req.tenantId, courseId: req.params.id, registration: req.params.registration },
           prisma,
         ),
+    );
+
+    app.get<{ Params: { id: string; registration: string } }>(
+      '/courses/:id/registrations/:registration/launches',
+      auth,
+      async (req) => ({
+        data: await listTincanLaunches(
+          { tenantId: req.tenantId, courseId: req.params.id, registration: req.params.registration },
+          prisma,
+        ),
+      }),
     );
 
     app.post<{ Params: { id: string; registration: string } }>(

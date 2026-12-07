@@ -201,6 +201,41 @@ export async function revokeTincanRegistration(
   return { registration: input.registration, revoked: count };
 }
 
+export interface TincanLaunchView {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}
+
+/**
+ * Every launch of a registration, newest first. Unlike the progress view it
+ * also answers for a registration whose content has not sent a statement yet.
+ */
+export async function listTincanLaunches(
+  input: { tenantId: string; courseId: string; registration: string },
+  prisma: PrismaClient,
+): Promise<TincanLaunchView[]> {
+  if (!UUID.test(input.registration)) {
+    throw new TincanError(400, 'invalid_registration', 'registration must be a UUID');
+  }
+  const launches = await prisma.tincanLaunch.findMany({
+    where: { tenantId: input.tenantId, courseId: input.courseId, registration: input.registration },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, createdAt: true, expiresAt: true, revokedAt: true },
+  });
+  if (launches.length === 0) {
+    await loadProgressCourse(input, prisma);
+    throw new TincanError(404, 'registration_not_found', 'No launches for this registration');
+  }
+  return launches.map((l) => ({
+    id: l.id,
+    createdAt: l.createdAt.toISOString(),
+    expiresAt: l.expiresAt.toISOString(),
+    revokedAt: l.revokedAt?.toISOString() ?? null,
+  }));
+}
+
 /** The launch a Tin Can token names, if it is still open. */
 export function getActiveTincanLaunch(tenantId: string, launchId: string, prisma: PrismaClient) {
   return prisma.tincanLaunch.findFirst({

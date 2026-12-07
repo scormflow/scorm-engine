@@ -585,6 +585,67 @@ describe('Tin Can launch revocation', () => {
   });
 });
 
+describe('Tin Can registration launches', () => {
+  const launches = (courseId: string, registration: string) =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/registrations/${registration}/launches`, headers: key() });
+
+  it('lists a registration that has sent no statements, newest first, with revocations', async () => {
+    const course = (await upload(tincanZip())).json();
+    const first = launchParams((await launch(course.id)).json().url);
+    lrs.tincanLaunches[0]!.createdAt = new Date('2026-01-01T00:00:00Z');
+    await app.inject({
+      method: 'POST',
+      url: `${BASE}/courses/${course.id}/registrations/${first.registration}/revoke`,
+      headers: key(),
+    });
+    const resumed = (await launch(course.id, { actor: ACTOR, registration: first.registration })).json();
+    await launch(course.id);
+
+    const progress = await app.inject({
+      method: 'GET',
+      url: `${BASE}/courses/${course.id}/registrations/${first.registration}`,
+      headers: key(),
+    });
+    expect(progress.json().code).toBe('registration_not_found');
+
+    const res = await launches(course.id, first.registration);
+    expect(res.statusCode).toBe(200);
+    const { data } = res.json();
+    expect(data).toHaveLength(2);
+    expect(data[0]).toEqual({
+      id: lrs.tincanLaunches[1]!.id,
+      createdAt: expect.any(String),
+      expiresAt: resumed.expiresAt,
+      revokedAt: null,
+    });
+    expect(data[1]).toMatchObject({ id: lrs.tincanLaunches[0]!.id, createdAt: '2026-01-01T00:00:00.000Z' });
+    expect(Date.parse(data[1].revokedAt)).not.toBeNaN();
+  });
+
+  it('404s a registration that was never launched or another tenant, and requires an API key', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+
+    const never = await launches(course.id, '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7');
+    expect(never.statusCode).toBe(404);
+    expect(never.json().code).toBe('registration_not_found');
+    expect((await launches('missing', p.registration)).json().code).toBe('course_not_found');
+    const invalid = await launches(course.id, 'attempt-1');
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().code).toBe('invalid_registration');
+
+    lrs.tincanCourses[0]!.tenantId = 'tenant_other';
+    lrs.tincanLaunches[0]!.tenantId = 'tenant_other';
+    expect((await launches(course.id, p.registration)).json().code).toBe('course_not_found');
+
+    const anon = await app.inject({
+      method: 'GET',
+      url: `${BASE}/courses/${course.id}/registrations/${p.registration}/launches`,
+    });
+    expect(anon.statusCode).toBe(401);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();
