@@ -2025,6 +2025,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /tincan/courses/{tincanCourseId}/registrations/{registration}/launches:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: registration
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Tin Can]
+      summary: List a registration's launches
+      description: |
+        Every launch of the registration, newest first, including revoked
+        ones. Unlike the progress endpoint it answers as soon as the
+        registration is launched, before the content sends a statement.
+      responses:
+        '200':
+          description: Launches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanLaunchListResponse' }
+        '400':
+          description: '`invalid_registration`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`course_not_found`, or `registration_not_found` when it was never launched.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /tincan/courses/{tincanCourseId}/registrations/{registration}/revoke:
     parameters:
       - name: tincanCourseId
@@ -3469,6 +3504,26 @@ components:
         revoked:
           type: integer
           description: Launches revoked by this call; 0 when they already were.
+
+    TincanLaunch:
+      type: object
+      required: [id, createdAt, expiresAt, revokedAt]
+      properties:
+        id: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the launch's `auth` and content tokens expire.
+        revokedAt: { type: [string, 'null'], format: date-time }
+
+    TincanLaunchListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TincanLaunch' }
 
     # ── Attempt ──────────────────────────────────────────────────────────
     Attempt:
