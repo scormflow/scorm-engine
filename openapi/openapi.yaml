@@ -1966,7 +1966,8 @@ paths:
         Every registration with non-voided statements about the course's
         activities, most recently active first, each summarized as in
         `GET /tincan/courses/{tincanCourseId}/registrations/{registration}`.
-        Registrations launched but never reported to are not listed. With
+        Registrations launched but never reported to are not listed; see
+        `GET /tincan/courses/{tincanCourseId}/unstarted-registrations`. With
         `agent` or `learnerId`, only that learner's statements count.
       parameters:
         - name: agent
@@ -1986,6 +1987,43 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TincanRegistrationListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tincan/courses/{tincanCourseId}/unstarted-registrations:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Tin Can]
+      summary: List registrations that were launched but never reported to
+      description: |
+        Registrations with at least one launch and no non-voided statement
+        about the course's activities, most recently launched first. A
+        registration leaves this list with its first such statement, even if
+        its launches are revoked afterwards. With `agent` or `learnerId`, only
+        launches issued to that learner count.
+      parameters:
+        - name: agent
+          in: query
+          description: JSON-encoded xAPI Agent. Either this or `learnerId`.
+          schema: { type: string }
+        - name: learnerId
+          in: query
+          description: Matches the account actor `POST /tincan/courses/{tincanCourseId}/launch` builds from `learnerId`.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Unstarted registrations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanUnstartedRegistrationListResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3494,6 +3532,31 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/TincanRegistration' }
+        pagination: { $ref: '#/components/schemas/Pagination' }
+
+    TincanUnstartedRegistration:
+      type: object
+      required: [registration, courseId, actorIfi, launchCount, firstLaunchedAt, lastLaunchedAt]
+      properties:
+        registration: { type: string, format: uuid }
+        courseId: { type: string }
+        actorIfi:
+          type: string
+          description: |
+            Inverse-functional identifier of the learner the latest launch was
+            issued to, e.g. `mbox:mailto:ada@example.com` or
+            `account:<homePage>|<name>`.
+        launchCount: { type: integer }
+        firstLaunchedAt: { type: string, format: date-time }
+        lastLaunchedAt: { type: string, format: date-time }
+
+    TincanUnstartedRegistrationListResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TincanUnstartedRegistration' }
         pagination: { $ref: '#/components/schemas/Pagination' }
 
     TincanRevokeResponse:

@@ -123,6 +123,7 @@ GET    /api/v1/tincan/courses/:id             Course, launch activity, and decla
 DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted files
 POST   /api/v1/tincan/courses/:id/launch      Launch for a learner → launch URL (endpoint, auth, actor, registration)
 GET    /api/v1/tincan/courses/:id/registrations  Registrations with statements, most recently active first (?agent / ?learnerId)
+GET    /api/v1/tincan/courses/:id/unstarted-registrations  Launched registrations with no statements yet (?agent / ?learnerId)
 GET    /api/v1/tincan/courses/:id/registrations/:registration  Registration progress from its statements
 GET    /api/v1/tincan/courses/:id/registrations/:registration/launches  The registration's launches, revoked ones included
 POST   /api/v1/tincan/courses/:id/registrations/:registration/revoke  Revoke the registration's launch tokens
