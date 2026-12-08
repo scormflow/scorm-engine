@@ -646,6 +646,100 @@ describe('Tin Can registration launches', () => {
   });
 });
 
+describe('Tin Can unstarted registrations', () => {
+  const unstarted = (courseId: string, query = '') =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/unstarted-registrations${query}`, headers: key() });
+
+  const send = (p: ReturnType<typeof launchParams>, extra: Record<string, unknown> = {}) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/xapi/statements',
+      headers: p.headers,
+      payload: statementFor(p.actor, p.registration, extra),
+    });
+
+  it('lists launched registrations that sent no statement about the course, latest launch first', async () => {
+    const course = (await upload(tincanZip())).json();
+    const silent = launchParams((await launch(course.id)).json().url);
+    await launch(course.id, { actor: ACTOR, registration: silent.registration });
+    const offCourse = launchParams((await launch(course.id, { learnerId: 'u-42' })).json().url);
+    const started = launchParams((await launch(course.id)).json().url);
+    const [first, resumed, other] = lrs.tincanLaunches;
+    first!.createdAt = new Date('2026-12-01T09:00:00Z');
+    resumed!.createdAt = new Date('2026-12-01T10:00:00Z');
+    other!.createdAt = new Date('2026-12-02T09:00:00Z');
+    expect((await send(offCourse, { object: { id: 'https://example.com/elsewhere' } })).statusCode).toBe(200);
+    expect((await send(started, { object: { id: `${COURSE_IRI}/q1` } })).statusCode).toBe(200);
+
+    const res = await unstarted(course.id);
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.pagination).toEqual({ nextCursor: null, hasMore: false });
+    expect(body.data).toEqual([
+      {
+        registration: offCourse.registration,
+        courseId: course.id,
+        actorIfi: `account:${createTestEnv().XAPI_AUTHORITY_HOMEPAGE}|u-42`,
+        launchCount: 1,
+        firstLaunchedAt: '2026-12-02T09:00:00.000Z',
+        lastLaunchedAt: '2026-12-02T09:00:00.000Z',
+      },
+      {
+        registration: silent.registration,
+        courseId: course.id,
+        actorIfi: 'mbox:mailto:ada@example.com',
+        launchCount: 2,
+        firstLaunchedAt: '2026-12-01T09:00:00.000Z',
+        lastLaunchedAt: '2026-12-01T10:00:00.000Z',
+      },
+    ]);
+
+    const page = (await unstarted(course.id, '?limit=1')).json();
+    expect(page.data.map((r: { registration: string }) => r.registration)).toEqual([offCourse.registration]);
+    expect(page.pagination.hasMore).toBe(true);
+  });
+
+  it('counts a registration as started once a statement is stored, even after revocation', async () => {
+    const course = (await upload(tincanZip())).json();
+    const p = launchParams((await launch(course.id)).json().url);
+    expect((await send(p)).statusCode).toBe(200);
+    await app.inject({
+      method: 'POST',
+      url: `${BASE}/courses/${course.id}/registrations/${p.registration}/revoke`,
+      headers: key(),
+    });
+    expect((await unstarted(course.id)).json().data).toEqual([]);
+  });
+
+  it('filters to one learner by agent or learnerId', async () => {
+    const course = (await upload(tincanZip())).json();
+    const ada = launchParams((await launch(course.id)).json().url);
+    const grace = launchParams((await launch(course.id, { learnerId: 'u-42' })).json().url);
+    const registrations = async (query: string) =>
+      (await unstarted(course.id, query)).json().data.map((r: { registration: string }) => r.registration);
+
+    const agent = encodeURIComponent(JSON.stringify({ mbox: 'mailto:ADA@example.com' }));
+    expect(await registrations(`?agent=${agent}`)).toEqual([ada.registration]);
+    expect(await registrations('?learnerId=u-42')).toEqual([grace.registration]);
+    expect(await registrations('?learnerId=nobody')).toEqual([]);
+
+    const malformed = await unstarted(course.id, '?agent=%7Bmbox');
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().code).toBe('invalid_actor');
+  });
+
+  it("404s an unknown course, leaves out other tenants' launches and requires an API key", async () => {
+    expect((await unstarted('missing')).json().code).toBe('course_not_found');
+    const course = (await upload(tincanZip())).json();
+    await launch(course.id);
+    lrs.tincanLaunches[0]!.tenantId = 'tenant_other';
+    expect((await unstarted(course.id)).json().data).toEqual([]);
+
+    const anon = await app.inject({ method: 'GET', url: `${BASE}/courses/${course.id}/unstarted-registrations` });
+    expect(anon.statusCode).toBe(401);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();

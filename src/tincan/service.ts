@@ -300,14 +300,7 @@ export async function listTincanRegistrations(
   prisma: PrismaClient,
 ): Promise<{ data: TincanRegistrationView[]; hasMore: boolean }> {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
-  let ifi: string | undefined;
-  if (input.actor !== undefined) {
-    const parsed = ActorSchema.safeParse(input.actor);
-    if (!parsed.success || parsed.data.objectType === 'Group') {
-      throw new TincanError(400, 'invalid_actor', 'agent must be an identified xAPI Agent');
-    }
-    ifi = actorIfi(parsed.data);
-  }
+  const ifi = filterIfi(input.actor);
   const course = await loadProgressCourse(input, prisma);
   const rows = await courseStatements(course, input.tenantId, { actorIfi: ifi }, prisma);
 
@@ -322,6 +315,78 @@ export async function listTincanRegistrations(
   const views = [...byRegistration].map(([registration, group]) => summarizeRegistration(registration, course, group));
   views.sort((a, b) => b.lastStatementAt.localeCompare(a.lastStatementAt));
   return { data: views.slice(0, limit), hasMore: views.length > limit };
+}
+
+export interface TincanUnstartedRegistrationView {
+  registration: string;
+  courseId: string;
+  /** Inverse-functional identifier of the learner the latest launch was issued to. */
+  actorIfi: string;
+  launchCount: number;
+  firstLaunchedAt: string;
+  lastLaunchedAt: string;
+}
+
+/**
+ * Registrations that were launched but whose content has not sent a statement
+ * about the course's activities yet, most recently launched first. These never
+ * show up in `listTincanRegistrations`. With `actor`, only that learner's
+ * launches count.
+ */
+export async function listUnstartedTincanRegistrations(
+  input: { tenantId: string; courseId: string; actor?: unknown; limit?: number | undefined },
+  prisma: PrismaClient,
+): Promise<{ data: TincanUnstartedRegistrationView[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
+  const ifi = filterIfi(input.actor);
+  const course = await loadProgressCourse(input, prisma);
+  const launches = await prisma.tincanLaunch.findMany({
+    where: { tenantId: input.tenantId, courseId: course.id, ...(ifi ? { actorIfi: ifi } : {}) },
+    orderBy: { createdAt: 'desc' },
+    select: { registration: true, actorIfi: true, createdAt: true },
+  });
+
+  const byRegistration = new Map<string, TincanUnstartedRegistrationView>();
+  for (const launch of launches) {
+    const view = byRegistration.get(launch.registration);
+    if (view) {
+      view.launchCount += 1;
+      view.firstLaunchedAt = launch.createdAt.toISOString();
+      continue;
+    }
+    byRegistration.set(launch.registration, {
+      registration: launch.registration,
+      courseId: course.id,
+      actorIfi: launch.actorIfi,
+      launchCount: 1,
+      firstLaunchedAt: launch.createdAt.toISOString(),
+      lastLaunchedAt: launch.createdAt.toISOString(),
+    });
+  }
+
+  const started = await prisma.xapiStatement.findMany({
+    where: {
+      tenantId: input.tenantId,
+      registration: { in: [...byRegistration.keys()] },
+      voided: false,
+      objectId: { in: (course.activities as Array<{ id: string }>).map((a) => a.id) },
+    },
+    distinct: ['registration'],
+    select: { registration: true },
+  });
+  for (const row of started) byRegistration.delete(row.registration!);
+
+  const views = [...byRegistration.values()];
+  return { data: views.slice(0, limit), hasMore: views.length > limit };
+}
+
+function filterIfi(actor: unknown): string | undefined {
+  if (actor === undefined) return undefined;
+  const parsed = ActorSchema.safeParse(actor);
+  if (!parsed.success || parsed.data.objectType === 'Group') {
+    throw new TincanError(400, 'invalid_actor', 'agent must be an identified xAPI Agent');
+  }
+  return actorIfi(parsed.data);
 }
 
 interface ProgressCourse {

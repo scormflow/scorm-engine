@@ -5,6 +5,7 @@ export {
   launchTincanCourse,
   listTincanLaunches,
   listTincanRegistrations,
+  listUnstartedTincanRegistrations,
   readTincanPackage,
   revokeTincanRegistration,
   TincanError,
@@ -14,4 +15,5 @@ export {
   type TincanLaunchView,
   type TincanPackageSource,
   type TincanRegistrationView,
+  type TincanUnstartedRegistrationView,
 } from './service.js';
