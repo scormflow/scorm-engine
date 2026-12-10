@@ -1953,6 +1953,29 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /tincan/courses/{tincanCourseId}/summary:
+    parameters:
+      - name: tincanCourseId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Tin Can]
+      summary: Course-wide registration totals
+      description: |
+        Counts over every registration of the course, as listed by
+        `GET /tincan/courses/{tincanCourseId}/registrations` and
+        `GET /tincan/courses/{tincanCourseId}/unstarted-registrations`, with
+        their outcomes and mean score.
+      responses:
+        '200':
+          description: Course summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TincanCourseSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /tincan/courses/{tincanCourseId}/registrations:
     parameters:
       - name: tincanCourseId
@@ -3533,6 +3556,34 @@ components:
           type: array
           items: { $ref: '#/components/schemas/TincanRegistration' }
         pagination: { $ref: '#/components/schemas/Pagination' }
+
+    TincanCourseSummary:
+      type: object
+      required:
+        [courseId, registrations, unstartedRegistrations, completed, passed, failed, averageScore, lastStatementAt]
+      properties:
+        courseId: { type: string }
+        registrations:
+          type: integer
+          description: Registrations with non-voided statements about the course's activities.
+        unstartedRegistrations:
+          type: integer
+          description: Launched registrations with no such statement yet.
+        completed: { type: integer }
+        passed:
+          type: integer
+          description: Registrations whose `success` is true.
+        failed:
+          type: integer
+          description: Registrations whose `success` is false.
+        averageScore:
+          type: number
+          nullable: true
+          description: Mean of the registrations' `score`; null when none reported one.
+        lastStatementAt:
+          type: string
+          format: date-time
+          nullable: true
 
     TincanUnstartedRegistration:
       type: object
