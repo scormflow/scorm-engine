@@ -740,6 +740,82 @@ describe('Tin Can unstarted registrations', () => {
   });
 });
 
+describe('Tin Can course summary', () => {
+  const verb = (name: string) => ({ id: `http://adlnet.gov/expapi/verbs/${name}` });
+  const summary = (courseId: string) =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/summary`, headers: key() });
+
+  async function launchAndSend(courseId: string, statements: Array<Record<string, unknown>>) {
+    const p = launchParams((await launch(courseId)).json().url);
+    for (const extra of statements) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/xapi/statements',
+        headers: p.headers,
+        payload: statementFor(p.actor, p.registration, extra),
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    return p;
+  }
+
+  it('totals started and unstarted registrations, outcomes and the mean score', async () => {
+    const course = (await upload(tincanZip())).json();
+    await launchAndSend(course.id, [
+      { verb: verb('passed'), result: { completion: true, score: { scaled: 1 } }, timestamp: '2026-12-02T09:00:00Z' },
+    ]);
+    await launchAndSend(course.id, [
+      { verb: verb('failed'), result: { score: { scaled: 0.5 } }, timestamp: '2026-12-03T09:00:00Z' },
+    ]);
+    await launchAndSend(course.id, [{ verb: verb('experienced'), timestamp: '2026-12-01T09:00:00Z' }]);
+    await launchAndSend(course.id, [
+      { object: { id: 'https://example.com/elsewhere' }, timestamp: '2026-12-04T09:00:00Z' },
+    ]);
+    const silent = launchParams((await launch(course.id)).json().url);
+    await launch(course.id, { actor: ACTOR, registration: silent.registration });
+
+    const res = await summary(course.id);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      courseId: course.id,
+      registrations: 3,
+      unstartedRegistrations: 2,
+      completed: 1,
+      passed: 1,
+      failed: 1,
+      averageScore: 0.75,
+      lastStatementAt: '2026-12-03T09:00:00.000Z',
+    });
+  });
+
+  it('reports zeros and nulls for a course nobody launched', async () => {
+    const course = (await upload(tincanZip())).json();
+    expect((await summary(course.id)).json()).toEqual({
+      courseId: course.id,
+      registrations: 0,
+      unstartedRegistrations: 0,
+      completed: 0,
+      passed: 0,
+      failed: 0,
+      averageScore: null,
+      lastStatementAt: null,
+    });
+  });
+
+  it("404s an unknown course, leaves out other tenants' data and requires an API key", async () => {
+    expect((await summary('missing')).json().code).toBe('course_not_found');
+    const course = (await upload(tincanZip())).json();
+    await launchAndSend(course.id, [{ verb: verb('completed') }]);
+    await launch(course.id);
+    for (const row of lrs.tincanLaunches) row.tenantId = 'tenant_other';
+    lrs.statements[0]!.tenantId = 'tenant_other';
+    expect((await summary(course.id)).json()).toMatchObject({ registrations: 0, unstartedRegistrations: 0, completed: 0 });
+
+    const anon = await app.inject({ method: 'GET', url: `${BASE}/courses/${course.id}/summary` });
+    expect(anon.statusCode).toBe(401);
+  });
+});
+
 describe('Tin Can course removal', () => {
   it('deletes the course and its files', async () => {
     const course = (await upload(tincanZip())).json();

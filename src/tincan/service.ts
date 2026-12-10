@@ -302,19 +302,56 @@ export async function listTincanRegistrations(
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
   const ifi = filterIfi(input.actor);
   const course = await loadProgressCourse(input, prisma);
-  const rows = await courseStatements(course, input.tenantId, { actorIfi: ifi }, prisma);
-
-  const byRegistration = new Map<string, StatementRow[]>();
-  for (const row of rows) {
-    if (row.registration === null) continue;
-    const group = byRegistration.get(row.registration);
-    if (group) group.push(row);
-    else byRegistration.set(row.registration, [row]);
-  }
-
-  const views = [...byRegistration].map(([registration, group]) => summarizeRegistration(registration, course, group));
+  const views = await registrationViews(course, input.tenantId, ifi, prisma);
   views.sort((a, b) => b.lastStatementAt.localeCompare(a.lastStatementAt));
   return { data: views.slice(0, limit), hasMore: views.length > limit };
+}
+
+export interface TincanCourseSummary {
+  courseId: string;
+  /** Registrations with statements about the course's activities. */
+  registrations: number;
+  /** Launched registrations with no such statement yet. */
+  unstartedRegistrations: number;
+  completed: number;
+  passed: number;
+  failed: number;
+  /** Mean of the registrations' latest scaled scores; null when none reported one. */
+  averageScore: number | null;
+  lastStatementAt: string | null;
+}
+
+/**
+ * Course-wide totals over every registration, counted the same way as
+ * `listTincanRegistrations` and `listUnstartedTincanRegistrations`.
+ */
+export async function getTincanCourseSummary(
+  input: { tenantId: string; courseId: string },
+  prisma: PrismaClient,
+): Promise<TincanCourseSummary> {
+  const course = await loadProgressCourse(input, prisma);
+  const views = await registrationViews(course, input.tenantId, undefined, prisma);
+  const launches = await prisma.tincanLaunch.findMany({
+    where: { tenantId: input.tenantId, courseId: course.id },
+    select: { registration: true },
+  });
+
+  const started = new Set(views.map((v) => v.registration));
+  const unstarted = new Set(launches.map((l) => l.registration).filter((r) => !started.has(r)));
+  const scores = views.flatMap((v) => (v.score === null ? [] : [v.score]));
+  return {
+    courseId: course.id,
+    registrations: views.length,
+    unstartedRegistrations: unstarted.size,
+    completed: views.filter((v) => v.completed).length,
+    passed: views.filter((v) => v.success === true).length,
+    failed: views.filter((v) => v.success === false).length,
+    averageScore: scores.length === 0 ? null : scores.reduce((sum, s) => sum + s, 0) / scores.length,
+    lastStatementAt: views.reduce<string | null>(
+      (latest, v) => (latest === null || v.lastStatementAt > latest ? v.lastStatementAt : latest),
+      null,
+    ),
+  };
 }
 
 export interface TincanUnstartedRegistrationView {
@@ -427,6 +464,23 @@ function courseStatements(
     orderBy: { stored: 'asc' },
     select: { registration: true, verbId: true, objectId: true, statement: true, timestamp: true },
   });
+}
+
+async function registrationViews(
+  course: ProgressCourse,
+  tenantId: string,
+  actorIfi: string | undefined,
+  prisma: PrismaClient,
+): Promise<TincanRegistrationView[]> {
+  const rows = await courseStatements(course, tenantId, { actorIfi }, prisma);
+  const byRegistration = new Map<string, StatementRow[]>();
+  for (const row of rows) {
+    if (row.registration === null) continue;
+    const group = byRegistration.get(row.registration);
+    if (group) group.push(row);
+    else byRegistration.set(row.registration, [row]);
+  }
+  return [...byRegistration].map(([registration, group]) => summarizeRegistration(registration, course, group));
 }
 
 function summarizeRegistration(

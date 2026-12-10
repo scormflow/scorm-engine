@@ -8,6 +8,7 @@ import { type StorageAdapter, StorageNotFoundError } from '../../storage/types.j
 import { signTincanAuthorization, signTincanContentToken, verifyTincanContentToken } from '../../auth/tincan-token.js';
 import {
   getActiveTincanLaunch,
+  getTincanCourseSummary,
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
@@ -107,6 +108,10 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
         prisma,
       );
     });
+
+    app.get<{ Params: { id: string } }>('/courses/:id/summary', auth, async (req) =>
+      getTincanCourseSummary({ tenantId: req.tenantId, courseId: req.params.id }, prisma),
+    );
 
     app.get<{ Params: { id: string }; Querystring: ListQuery }>('/courses/:id/registrations', auth, async (req) => {
       const { data, hasMore } = await listTincanRegistrations(

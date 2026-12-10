@@ -1,5 +1,6 @@
 export {
   getActiveTincanLaunch,
+  getTincanCourseSummary,
   getTincanRegistration,
   importTincanCourse,
   launchTincanCourse,
@@ -11,6 +12,7 @@ export {
   TincanError,
   type ImportTincanCourseInput,
   type LaunchTincanCourseInput,
+  type TincanCourseSummary,
   type TincanLaunchResult,
   type TincanLaunchView,
   type TincanPackageSource,
