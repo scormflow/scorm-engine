@@ -117,6 +117,19 @@ PUT    /api/v1/cmi5/learner-preferences       Set language / audio preferences
 POST   /api/v1/cmi5/fetch                     One-time fetch URL → LRS auth token (AU-facing)
 GET    /api/v1/cmi5/content/:token/*          Engine-hosted AU files (AU-facing)
 
+POST   /api/v1/tincan/courses                 Import an xAPI (Tin Can) package (ZIP with tincan.xml)
+GET    /api/v1/tincan/courses                 List Tin Can courses
+GET    /api/v1/tincan/courses/:id             Course, launch activity, and declared activities
+DELETE /api/v1/tincan/courses/:id             Delete a course and its hosted files
+POST   /api/v1/tincan/courses/:id/launch      Launch for a learner → launch URL (endpoint, auth, actor, registration)
+GET    /api/v1/tincan/courses/:id/summary     Registration counts, outcomes and mean score
+GET    /api/v1/tincan/courses/:id/registrations  Registrations with statements, most recently active first (?agent / ?learnerId)
+GET    /api/v1/tincan/courses/:id/unstarted-registrations  Launched registrations with no statements yet (?agent / ?learnerId)
+GET    /api/v1/tincan/courses/:id/registrations/:registration  Registration progress from its statements
+GET    /api/v1/tincan/courses/:id/registrations/:registration/launches  The registration's launches, revoked ones included
+POST   /api/v1/tincan/courses/:id/registrations/:registration/revoke  Revoke the registration's launch tokens
+GET    /api/v1/tincan/content/:token/*        Engine-hosted package files (content-facing)
+
 POST   /api/v1/webhooks                       Register an endpoint (returns its secret)
 GET    /api/v1/webhooks                       List endpoints
 GET    /api/v1/webhooks/event-types           Event types you can subscribe to
@@ -175,9 +188,17 @@ npx @scormflow/server validate *.zip --json --strict # CI: exit 1 on warnings to
 
 Each issue has a stable `code`, a `severity` (`error`, `warning`, `info`), a
 `category` and an optional `path`. Only errors make a package invalid. The CLI
-also validates cmi5 packages (`cmi5.xml` + AU launch files) and exits `0` valid,
+also validates cmi5 packages (`cmi5.xml` + AU launch files) and xAPI (Tin Can)
+packages (`tincan.xml`, its launch files and activity ids), and exits `0` valid,
 `1` invalid, `2` on usage or I/O errors. In code: `validateScormPackage(buffer,
-{ accept: 'any' })`.
+{ accept: 'any' })`; over HTTP: `POST /courses/validate?accept=any`.
+
+Every report also carries a `contentType` read from the root of the archive —
+`scorm`, `cmi5`, `xapi` (`tincan.xml`), `h5p` (`h5p.json`), `html`
+(`index.html`) or `unknown` — so an xAPI, H5P or plain HTML upload is named as
+such instead of only failing with `missing_manifest`. xAPI packages are imported
+through `POST /tincan/courses`; H5P and plain HTML cannot be imported yet.
+`detectContentType(entries)` is exported for the same check.
 
 ### Course versioning
 

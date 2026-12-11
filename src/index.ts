@@ -13,14 +13,24 @@ export {
 } from './storage/index.js';
 export type { StorageAdapter } from './storage/index.js';
 export {
+  detectContentType,
   ingestScormPackage,
   parsePackageManifest,
   parseImsManifest,
+  parseTincanXml,
   ManifestParseError,
   PackageIngestError,
+  TincanParseError,
   ZipExtractionError,
 } from './parser/index.js';
-export type { ParsedManifest, ManifestSco, ScormVersion } from './parser/index.js';
+export type {
+  ContentType,
+  ParsedManifest,
+  ManifestSco,
+  ParsedTincanPackage,
+  ScormVersion,
+  TincanActivity,
+} from './parser/index.js';
 export {
   createCourseFromUpload,
   validatePackage,

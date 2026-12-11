@@ -38,6 +38,31 @@ describe('parsePackageManifest', () => {
     // parsing it should throw malformed_manifest instead.
     await expect(parsePackageManifest(zip)).rejects.toBeInstanceOf(PackageIngestError);
   });
+
+  it('names the content type when the manifest is missing', async () => {
+    const AdmZip = (await import('adm-zip')).default;
+    const html = new AdmZip();
+    html.addFile('index.html', Buffer.from('hi'));
+    await expect(parsePackageManifest(html.toBuffer())).rejects.toMatchObject({
+      code: 'missing_manifest',
+      contentType: 'html',
+      message: expect.stringContaining('plain HTML content, which cannot be imported as a course yet'),
+    });
+
+    const cmi5 = new AdmZip();
+    cmi5.addFile('cmi5.xml', Buffer.from('<courseStructure/>'));
+    await expect(parsePackageManifest(cmi5.toBuffer())).rejects.toMatchObject({
+      contentType: 'cmi5',
+      message: expect.stringContaining('POST /cmi5/courses'),
+    });
+
+    const other = new AdmZip();
+    other.addFile('readme.txt', Buffer.from('hi'));
+    await expect(parsePackageManifest(other.toBuffer())).rejects.toMatchObject({
+      contentType: 'unknown',
+      message: 'imsmanifest.xml not found at the root of the SCORM package',
+    });
+  });
 });
 
 describe('ingestScormPackage', () => {

@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip';
 import { describe, expect, it } from 'vitest';
 
 import { runCli, type CliIo } from '../../src/cli.js';
@@ -34,6 +35,27 @@ describe('scormflow CLI', () => {
     const { io, out } = harness({ 'bad.zip': Buffer.from('nope') });
     expect(await runCli(['validate', 'bad.zip'], io)).toBe(1);
     expect(out.join('\n')).toContain('ERROR [structure] malformed_zip');
+  });
+
+  it('names the content type of a package that is neither SCORM nor cmi5', async () => {
+    const zip = new AdmZip();
+    zip.addFile('h5p.json', Buffer.from('{}', 'utf8'));
+    const { io, out } = harness({ 'quiz.h5p': zip.toBuffer() });
+    expect(await runCli(['validate', 'quiz.h5p'], io)).toBe(1);
+    expect(out.join('\n')).toContain('quiz.h5p: H5P');
+  });
+
+  it('validates an xAPI (Tin Can) package and prints its title', async () => {
+    const zip = new AdmZip();
+    zip.addFile(
+      'tincan.xml',
+      Buffer.from('<tincan><activities><activity id="urn:course:1"><name>Story</name><launch>story.html</launch></activity></activities></tincan>'),
+    );
+    zip.addFile('story.html', Buffer.from(HTML));
+    const { io, out } = harness({ 'story.zip': zip.toBuffer() });
+    expect(await runCli(['validate', 'story.zip'], io)).toBe(0);
+    expect(out.join('\n')).toContain('story.zip: xAPI (Tin Can) — "Story"');
+    expect(out.join('\n')).toContain('1 activity(s)');
   });
 
   it('--strict fails on warnings', async () => {

@@ -1,4 +1,5 @@
-import { extractZipToStorage, readZipEntry, ZipExtractionError, type ExtractedFile } from './zip.js';
+import { extractZipToStorage, readZipEntry, readZipInventory, ZipExtractionError, type ExtractedFile } from './zip.js';
+import { CONTENT_TYPE_LABEL, detectContentType, type ContentType } from './content-type.js';
 import { parseImsManifest, ManifestParseError, type ParsedManifest } from './manifest.js';
 
 import type { StorageAdapter } from '../storage/types.js';
@@ -11,8 +12,12 @@ export {
   ZipExtractionError,
 } from './zip.js';
 export type { ExtractedFile, ZipInventory, ZipInventoryEntry } from './zip.js';
+export { CONTENT_TYPE_LABEL, detectContentType } from './content-type.js';
+export type { ContentType } from './content-type.js';
 export { parseImsManifest, parseManifestTree, ManifestParseError } from './manifest.js';
 export type { ParsedManifest, ManifestSco, ScormVersion } from './manifest.js';
+export { parseTincanXml, TincanParseError } from './tincan.js';
+export type { ParsedTincanPackage, TincanActivity } from './tincan.js';
 
 export class PackageIngestError extends Error {
   constructor(
@@ -25,6 +30,8 @@ export class PackageIngestError extends Error {
       | 'unknown_version'
       | 'invalid_value_type'
       | 'too_large',
+    /** Set on `missing_manifest`: what the archive holds instead. */
+    public readonly contentType?: ContentType,
   ) {
     super(message);
     this.name = 'PackageIngestError';
@@ -89,8 +96,10 @@ export async function ingestScormPackage(
  */
 export async function parsePackageManifest(buffer: Buffer): Promise<ParsedManifest> {
   let raw: Buffer | null;
+  let contentType: ContentType = 'scorm';
   try {
     raw = await readZipEntry(buffer, 'imsmanifest.xml');
+    if (!raw) contentType = detectContentType((await readZipInventory(buffer)).entries);
   } catch (err) {
     if (err instanceof ZipExtractionError) {
       throw new PackageIngestError(err.message, 'malformed_zip');
@@ -99,10 +108,15 @@ export async function parsePackageManifest(buffer: Buffer): Promise<ParsedManife
   }
 
   if (!raw) {
-    throw new PackageIngestError(
-      "imsmanifest.xml not found at the root of the SCORM package",
-      'missing_manifest',
-    );
+    let message = 'imsmanifest.xml not found at the root of the SCORM package';
+    if (contentType === 'cmi5') {
+      message = 'This is a cmi5 package (cmi5.xml, no imsmanifest.xml); import it through POST /cmi5/courses instead';
+    } else if (contentType === 'xapi') {
+      message = 'This is an xAPI package (tincan.xml, no imsmanifest.xml); import it through POST /tincan/courses instead';
+    } else if (contentType !== 'unknown' && contentType !== 'scorm') {
+      message += `; it holds ${CONTENT_TYPE_LABEL[contentType]} content, which cannot be imported as a course yet`;
+    }
+    throw new PackageIngestError(message, 'missing_manifest', contentType);
   }
 
   try {
