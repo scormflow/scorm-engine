@@ -1966,13 +1966,24 @@ paths:
         Counts over every registration of the course, as listed by
         `GET /tincan/courses/{tincanCourseId}/registrations` and
         `GET /tincan/courses/{tincanCourseId}/unstarted-registrations`, with
-        their outcomes and mean score.
+        their outcomes and mean score. With `agent` or `learnerId`, only that
+        learner's statements and launches count.
+      parameters:
+        - name: agent
+          in: query
+          description: JSON-encoded xAPI Agent. Either this or `learnerId`.
+          schema: { type: string }
+        - name: learnerId
+          in: query
+          description: Matches the account actor `POST /tincan/courses/{tincanCourseId}/launch` builds from `learnerId`.
+          schema: { type: string }
       responses:
         '200':
           description: Course summary
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TincanCourseSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
