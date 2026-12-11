@@ -109,8 +109,11 @@ export function tincanRoutes(deps: TincanRouteDeps): FastifyPluginAsync {
       );
     });
 
-    app.get<{ Params: { id: string } }>('/courses/:id/summary', auth, async (req) =>
-      getTincanCourseSummary({ tenantId: req.tenantId, courseId: req.params.id }, prisma),
+    app.get<{ Params: { id: string }; Querystring: ListQuery }>('/courses/:id/summary', auth, async (req) =>
+      getTincanCourseSummary(
+        { tenantId: req.tenantId, courseId: req.params.id, actor: listFilter(req.query).actor },
+        prisma,
+      ),
     );
 
     app.get<{ Params: { id: string }; Querystring: ListQuery }>('/courses/:id/registrations', auth, async (req) => {

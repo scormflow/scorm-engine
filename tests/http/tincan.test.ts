@@ -742,11 +742,15 @@ describe('Tin Can unstarted registrations', () => {
 
 describe('Tin Can course summary', () => {
   const verb = (name: string) => ({ id: `http://adlnet.gov/expapi/verbs/${name}` });
-  const summary = (courseId: string) =>
-    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/summary`, headers: key() });
+  const summary = (courseId: string, query = '') =>
+    app.inject({ method: 'GET', url: `${BASE}/courses/${courseId}/summary${query}`, headers: key() });
 
-  async function launchAndSend(courseId: string, statements: Array<Record<string, unknown>>) {
-    const p = launchParams((await launch(courseId)).json().url);
+  async function launchAndSend(
+    courseId: string,
+    statements: Array<Record<string, unknown>>,
+    body?: Record<string, unknown>,
+  ) {
+    const p = launchParams((await launch(courseId, body)).json().url);
     for (const extra of statements) {
       const res = await app.inject({
         method: 'POST',
@@ -800,6 +804,42 @@ describe('Tin Can course summary', () => {
       averageScore: null,
       lastStatementAt: null,
     });
+  });
+
+  it('totals one learner by agent or learnerId', async () => {
+    const course = (await upload(tincanZip())).json();
+    await launchAndSend(course.id, [{ verb: verb('passed'), result: { score: { scaled: 0.9 } } }]);
+    await launchAndSend(course.id, [{ verb: verb('failed'), result: { score: { scaled: 0.3 } } }], { learnerId: 'u-42' });
+    await launch(course.id, { learnerId: 'u-42' });
+
+    const agent = encodeURIComponent(JSON.stringify({ mbox: 'mailto:ADA@example.com' }));
+    expect((await summary(course.id, `?agent=${agent}`)).json()).toMatchObject({
+      registrations: 1,
+      unstartedRegistrations: 0,
+      passed: 1,
+      failed: 0,
+      averageScore: 0.9,
+    });
+    expect((await summary(course.id, '?learnerId=u-42')).json()).toMatchObject({
+      registrations: 1,
+      unstartedRegistrations: 1,
+      passed: 0,
+      failed: 1,
+      averageScore: 0.3,
+    });
+    expect((await summary(course.id, '?learnerId=nobody')).json()).toMatchObject({
+      registrations: 0,
+      unstartedRegistrations: 0,
+      averageScore: null,
+      lastStatementAt: null,
+    });
+
+    const malformed = await summary(course.id, '?agent=%7Bmbox');
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().code).toBe('invalid_actor');
+    const group = await summary(course.id, `?agent=${encodeURIComponent(JSON.stringify({ objectType: 'Group', member: [] }))}`);
+    expect(group.statusCode).toBe(400);
+    expect(group.json().code).toBe('invalid_actor');
   });
 
   it("404s an unknown course, leaves out other tenants' data and requires an API key", async () => {

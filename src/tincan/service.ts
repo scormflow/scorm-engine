@@ -324,15 +324,17 @@ export interface TincanCourseSummary {
 /**
  * Course-wide totals over every registration, counted the same way as
  * `listTincanRegistrations` and `listUnstartedTincanRegistrations`.
+ * With `actor`, only that learner's statements and launches count.
  */
 export async function getTincanCourseSummary(
-  input: { tenantId: string; courseId: string },
+  input: { tenantId: string; courseId: string; actor?: unknown },
   prisma: PrismaClient,
 ): Promise<TincanCourseSummary> {
+  const ifi = filterIfi(input.actor);
   const course = await loadProgressCourse(input, prisma);
-  const views = await registrationViews(course, input.tenantId, undefined, prisma);
+  const views = await registrationViews(course, input.tenantId, ifi, prisma);
   const launches = await prisma.tincanLaunch.findMany({
-    where: { tenantId: input.tenantId, courseId: course.id },
+    where: { tenantId: input.tenantId, courseId: course.id, ...(ifi ? { actorIfi: ifi } : {}) },
     select: { registration: true },
   });
 
