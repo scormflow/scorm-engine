@@ -69,6 +69,37 @@ describe('validateScormPackage — structure', () => {
     expect(codes(report.errors)).toEqual(['missing_manifest']);
   });
 
+  it('points xAPI packages at POST /tincan/courses in scorm mode', async () => {
+    const xapi = await validateScormPackage(zipOf({ 'tincan.xml': '<tincan/>', 'story.html': 'x' }));
+    expect(xapi.packageType).toBe('unknown');
+    expect(xapi.contentType).toBe('xapi');
+    expect(codes(xapi.errors)).toEqual(['missing_manifest']);
+    expect(xapi.errors[0]?.message).toContain('import it through POST /tincan/courses');
+  });
+
+  it('names the content type of packages that cannot be imported yet', async () => {
+    const h5p = await validateScormPackage(zipOf({ 'h5p.json': '{}' }), { accept: 'any' });
+    expect(h5p.contentType).toBe('h5p');
+    expect(h5p.errors[0]?.message).toContain('H5P content');
+
+    const html = await validateScormPackage(zipOf({ 'index.html': 'x' }));
+    expect(html.contentType).toBe('html');
+    expect(codes(html.errors)).toEqual(['missing_manifest']);
+  });
+
+  it('reports contentType for importable packages too', async () => {
+    expect((await validateScormPackage(buildScormZip())).contentType).toBe('scorm');
+    expect((await validateScormPackage(buildCmi5Zip())).contentType).toBe('cmi5');
+  });
+
+  it('still points at a nested manifest when the root has an index.html', async () => {
+    const report = await validateScormPackage(
+      zipOf({ 'index.html': 'x', 'my-course/imsmanifest.xml': manifest12('') }),
+    );
+    expect(report.contentType).toBe('html');
+    expect(codes(report.errors)).toEqual(['manifest_not_at_root']);
+  });
+
   it('flags OS junk files as info', async () => {
     const report = await validateScormPackage(
       buildScormZip({
@@ -98,6 +129,72 @@ describe('validateScormPackage — structure', () => {
     expect(any.packageType).toBe('cmi5');
     expect(any.cmi5Structure).not.toBeNull();
     expect(any.stats.launchableCount).toBeGreaterThan(0);
+  });
+});
+
+describe('validateScormPackage — xAPI (Tin Can) packages', () => {
+  const tincanXml = (activities: string) =>
+    `<tincan xmlns="http://projecttincan.com/tincan.xsd"><activities>${activities}</activities></tincan>`;
+  const COURSE = `<activity id="https://example.com/safety" type="http://adlnet.gov/expapi/activities/course">
+    <name>Fire Safety</name><launch lang="und">story.html</launch></activity>`;
+  const STORY = '<!doctype html><html lang="en"><head><title>Story</title></head><body></body></html>';
+
+  it('rejects a Tin Can package in scorm mode and validates it in any mode', async () => {
+    const zip = zipOf({ 'tincan.xml': tincanXml(COURSE), 'story.html': STORY });
+    const scorm = await validateScormPackage(zip);
+    expect(scorm.packageType).toBe('unknown');
+    expect(scorm.tincanPackage).toBeNull();
+
+    const report = await validateScormPackage(zip, { accept: 'any' });
+    expect(report.valid).toBe(true);
+    expect(report.packageType).toBe('xapi');
+    expect(report.contentType).toBe('xapi');
+    expect(report.version).toBeNull();
+    expect(report.tincanPackage?.title).toBe('Fire Safety');
+    expect(report.stats).toMatchObject({ launchableCount: 1, scannedFiles: 1 });
+    expect([...report.errors, ...report.warnings]).toEqual([]);
+  });
+
+  it('checks every launch URL and activity id', async () => {
+    const report = await validateScormPackage(
+      zipOf({
+        'tincan.xml': tincanXml(`${COURSE}
+          <activity id="https://example.com/safety/m2"><launch>Module2/Index.html</launch></activity>
+          <activity id="https://example.com/safety/m3"><launch>https://cdn.example.com/m3</launch></activity>
+          <activity id="question-1"><name>Q1</name></activity>`),
+        'module2/index.html': STORY,
+      }),
+      { accept: 'any' },
+    );
+    expect(report.valid).toBe(false);
+    expect(report.stats.launchableCount).toBe(3);
+    expect(report.errors).toEqual([
+      expect.objectContaining({ code: 'missing_launch_file', path: 'story.html' }),
+    ]);
+    expect(codes(report.warnings).sort()).toEqual(['invalid_activity_id', 'path_case_mismatch']);
+    expect(report.warnings.find((w) => w.code === 'invalid_activity_id')?.message).toContain("'question-1'");
+    expect(codes(report.info)).toContain('external_launch_url');
+  });
+
+  it('reports descriptor errors against tincan.xml', async () => {
+    const noLaunch = await validateScormPackage(
+      zipOf({ 'tincan.xml': tincanXml('<activity id="urn:a"><name>A</name></activity>') }),
+      { accept: 'any' },
+    );
+    expect(noLaunch.errors).toEqual([expect.objectContaining({ code: 'no_launch', path: 'tincan.xml' })]);
+    expect(noLaunch.tincanPackage).toBeNull();
+
+    const broken = await validateScormPackage(zipOf({ 'tincan.xml': '<not-xml' }), { accept: 'any' });
+    expect(codes(broken.errors)).toEqual(['malformed_manifest']);
+  });
+
+  it('prefers imsmanifest.xml when a SCORM export also ships tincan.xml', async () => {
+    const report = await validateScormPackage(
+      buildScormZip({ extraFiles: [{ path: 'index.html', content: GOOD_HTML_12 }, { path: 'tincan.xml', content: tincanXml(COURSE) }] }),
+      { accept: 'any' },
+    );
+    expect(report.packageType).toBe('scorm');
+    expect(report.tincanPackage).toBeNull();
   });
 });
 

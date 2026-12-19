@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Course, PrismaClient } from '@prisma/client';
 
-import { ingestScormPackage, PackageIngestError, type ParsedManifest } from '../parser/index.js';
+import { ingestScormPackage, PackageIngestError, type ContentType, type ParsedManifest } from '../parser/index.js';
 import { tenantKey } from '../storage/scoped.js';
 import { headColumns, packageSha256, releaseData } from '../versioning/service.js';
 import type { StorageAdapter } from '../storage/types.js';
@@ -19,6 +19,7 @@ export class CourseServiceError extends Error {
       | 'unsupported_version'
       | 'too_large',
     public readonly status: 400 | 422 = 422,
+    public readonly contentType?: ContentType,
   ) {
     super(message);
     this.name = 'CourseServiceError';
@@ -148,7 +149,7 @@ export function serializeManifest(manifest: ParsedManifest): Record<string, unkn
 function mapIngestError(err: PackageIngestError): CourseServiceError {
   switch (err.code) {
     case 'missing_manifest':
-      return new CourseServiceError(err.message, 'missing_manifest');
+      return new CourseServiceError(err.message, 'missing_manifest', 422, err.contentType);
     case 'no_scos':
       return new CourseServiceError(err.message, 'no_scos');
     case 'unknown_version':

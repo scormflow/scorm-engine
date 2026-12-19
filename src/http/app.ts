@@ -18,6 +18,7 @@ import { contentRoutes } from './routes/content.js';
 import { embedRoutes } from './routes/embed.js';
 import { xapiRoutes } from './routes/xapi.js';
 import { cmi5Routes } from './routes/cmi5.js';
+import { tincanRoutes } from './routes/tincan.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { certificateRoutes } from './routes/certificates.js';
 import { CertificateIssuer } from '../certificates/index.js';
@@ -178,6 +179,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await api.register(embedRoutes({ prisma, env }));
       await api.register(xapiRoutes({ prisma, storage, env, events }), { prefix: '/xapi' });
       await api.register(cmi5Routes({ prisma, storage, env, events }), { prefix: '/cmi5' });
+      await api.register(tincanRoutes({ prisma, storage, env }), { prefix: '/tincan' });
       await api.register(webhookRoutes({ prisma, env, dispatcher: webhooks }), { prefix: '/webhooks' });
       await api.register(eventRoutes({ bus: events, heartbeatSeconds: env.EVENT_STREAM_HEARTBEAT_SECONDS }), {
         prefix: '/events',

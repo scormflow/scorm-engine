@@ -66,24 +66,33 @@ export function coursesRoutes(deps: CoursesRouteDeps): FastifyPluginAsync {
           return reply.code(err.status).send({
             code: err.code,
             message: err.message,
+            ...(err.contentType ? { details: { contentType: err.contentType } } : {}),
           });
         }
         throw err;
       }
     });
 
-    app.post('/validate', { preHandler: app.requireApiKey }, async (req) => {
+    app.post<{ Querystring: { accept?: string } }>('/validate', { preHandler: app.requireApiKey }, async (req, reply) => {
+      const accept = req.query.accept ?? 'scorm';
+      if (accept !== 'scorm' && accept !== 'any') {
+        return reply.code(400).send({ code: 'invalid_request', message: 'accept must be "scorm" or "any"' });
+      }
       const file = await readUploadedFile(req);
       const buffer = await file.toBuffer();
-      const report = await validatePackage(buffer);
+      const report = await validatePackage(buffer, { accept });
       return {
         valid: report.valid,
+        packageType: report.packageType,
+        contentType: report.contentType,
         version: report.version,
         errors: report.errors,
         warnings: report.warnings,
         info: report.info,
         stats: report.stats,
         manifest: report.manifest ? serializeManifest(report.manifest) : null,
+        cmi5Structure: report.cmi5Structure,
+        tincanPackage: report.tincanPackage,
       };
     });
 

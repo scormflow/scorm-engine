@@ -1,3 +1,4 @@
+import AdmZip from 'adm-zip';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
@@ -101,6 +102,24 @@ describe('POST /api/v1/courses', () => {
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().code).toBe('missing_manifest');
+    expect(res.json().details).toEqual({ contentType: 'unknown' });
+  });
+
+  it('returns 422 naming the content type of an xAPI package', async () => {
+    const zip = new AdmZip();
+    zip.addFile('tincan.xml', Buffer.from('<tincan/>', 'utf8'));
+    zip.addFile('index.html', Buffer.from('<html></html>', 'utf8'));
+    const { payload, headers } = buildMultipartBody(zip.toBuffer());
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses/',
+      payload,
+      headers: { ...headers, 'x-api-key': apiKey },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'missing_manifest', details: { contentType: 'xapi' } });
+    expect(res.json().message).toContain('import it through POST /tincan/courses');
+    expect(storage.files.size).toBe(0);
   });
 
   it('returns 400 when no file is attached', async () => {
@@ -125,11 +144,64 @@ describe('POST /api/v1/courses', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.valid).toBe(true);
+    expect(body.contentType).toBe('scorm');
     expect(body.version).toBe('SCORM_1_2');
     expect(body.stats).toMatchObject({ fileCount: 2, launchableCount: 1 });
     expect(Array.isArray(body.warnings)).toBe(true);
     expect(body.info.map((i: { code: string }) => i.code)).toContain('no_runtime_api_reference');
     expect(storage.files.size).toBe(0);
+  });
+
+  it('POST /api/v1/courses/validate names the content type of a non-SCORM package', async () => {
+    const zip = new AdmZip();
+    zip.addFile('h5p.json', Buffer.from('{"title":"Quiz"}', 'utf8'));
+    const { payload, headers } = buildMultipartBody(zip.toBuffer());
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses/validate',
+      payload,
+      headers: { ...headers, 'x-api-key': apiKey },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject({ valid: false, contentType: 'h5p', manifest: null });
+    expect(body.errors[0]).toMatchObject({ code: 'missing_manifest', category: 'structure' });
+  });
+
+  it('POST /api/v1/courses/validate?accept=any validates an xAPI (Tin Can) package', async () => {
+    const zip = new AdmZip();
+    zip.addFile(
+      'tincan.xml',
+      Buffer.from(
+        '<tincan><activities><activity id="https://example.com/story"><name>Story</name><launch>story.html</launch></activity></activities></tincan>',
+        'utf8',
+      ),
+    );
+    zip.addFile('story.html', Buffer.from('<html lang="en"><head><title>Story</title></head></html>', 'utf8'));
+    const upload = (url: string) => {
+      const { payload, headers } = buildMultipartBody(zip.toBuffer());
+      return app.inject({ method: 'POST', url, payload, headers: { ...headers, 'x-api-key': apiKey } });
+    };
+
+    const scorm = (await upload('/api/v1/courses/validate')).json();
+    expect(scorm).toMatchObject({ valid: false, packageType: 'unknown', contentType: 'xapi', tincanPackage: null });
+
+    const res = await upload('/api/v1/courses/validate?accept=any');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      valid: true,
+      packageType: 'xapi',
+      contentType: 'xapi',
+      version: null,
+      manifest: null,
+      cmi5Structure: null,
+      tincanPackage: { title: 'Story', launchActivity: { id: 'https://example.com/story', launch: 'story.html' } },
+      stats: { launchableCount: 1 },
+    });
+
+    const bad = await upload('/api/v1/courses/validate?accept=xapi');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ code: 'invalid_request' });
   });
 
   it('POST /api/v1/courses/validate reports a missing launch file as invalid', async () => {
